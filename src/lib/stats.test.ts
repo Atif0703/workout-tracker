@@ -87,16 +87,14 @@ describe('progressSeries', () => {
     })
   })
 
-  it('stays on estimated 1RM when any set has weight', () => {
-    const result = progressSeries([session(1000, set(0, 12)), session(2000, set(10, 1))])
+  it('leaves sessions without weight out of the estimated 1RM, and counts them', () => {
+    const result = progressSeries([
+      session(1000, set(0, 12)),
+      session(2000, set(10, 1), set(0, 12)),
+      session(3000, set(0, 15), set(0, 8)),
+    ])
 
-    expect(result).toEqual({
-      metric: 'e1rm',
-      points: [
-        { date: 1000, value: 0 },
-        { date: 2000, value: 10 },
-      ],
-    })
+    expect(result).toEqual({ metric: 'e1rm', points: [{ date: 2000, value: 10 }], leftOut: 2 })
   })
 
   it('skips sessions with no sets', () => {

@@ -24,17 +24,25 @@ export function bestSet(sets: SetEntry[]): SetEntry | null {
 
 /**
  * One point per session, oldest first. Plots estimated 1RM in kg, or reps when
- * no set carries any weight (bodyweight exercises).
+ * no set carries any weight (bodyweight exercises). Sessions without weight have no
+ * 1RM to estimate, so among others they are left out.
  */
 export function progressSeries(sessions: Session[]): {
   metric: 'e1rm' | 'reps'
   points: { date: number; value: number }[]
+  /** How many sessions were left out, if any. */
+  leftOut?: number
 } {
   const allSets = sessions.flatMap((session) => session.sets)
   const bodyweight = allSets.length > 0 && allSets.every((set) => set.weightKg === 0)
   const metric = bodyweight ? 'reps' : 'e1rm'
 
+  const isLeftOut = ({ sets }: Session) =>
+    !bodyweight && sets.length > 0 && sets.every((set) => set.weightKg === 0)
+  const leftOut = sessions.filter(isLeftOut).length
+
   const points = sessions
+    .filter((session) => !isLeftOut(session))
     .flatMap((session) => {
       const best = bestSet(session.sets)
       if (best === null) return []
@@ -43,5 +51,5 @@ export function progressSeries(sessions: Session[]): {
     })
     .sort((a, b) => a.date - b.date)
 
-  return { metric, points }
+  return { metric, points, leftOut: leftOut || undefined }
 }

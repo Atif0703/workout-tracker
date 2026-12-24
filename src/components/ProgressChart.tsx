@@ -10,7 +10,7 @@ interface Props {
   unit: Unit
 }
 
-export function ProgressChart({ series: { metric, points }, unit }: Props) {
+export function ProgressChart({ series: { metric, points, leftOut }, unit }: Props) {
   if (points.length === 0) return <p className="text-muted-foreground">No sets logged yet</p>
 
   const title = metric === 'reps' ? 'Best reps' : `Estimated 1RM (${unit})`
@@ -49,6 +49,13 @@ export function ProgressChart({ series: { metric, points }, unit }: Props) {
         Latest: {latest.text} on {latest.label}. Best: {best.text} on {best.label}.{' '}
         {shown.length} {shown.length === 1 ? 'session' : 'sessions'}.
       </p>
+      {leftOut && (
+        <p className="px-4 text-sm text-muted-foreground">
+          {leftOut === 1
+            ? '1 session without weight is not shown here.'
+            : `${leftOut} sessions without weight are not shown here.`}
+        </p>
+      )}
       <details className="px-4">
         <summary className="min-h-11 content-center font-medium">Show data as a table</summary>
         <table className="w-full text-left tabular-nums">

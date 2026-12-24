@@ -51,6 +51,15 @@ describe('ProgressChart', () => {
     expect(container.querySelector('svg')).toBeNull()
   })
 
+  it.each([
+    [1, '1 session without weight is not shown here.'],
+    [2, '2 sessions without weight are not shown here.'],
+  ])('says when %d without weight are left out', (leftOut, note) => {
+    renderChart([[at(11, 3), 80]], { leftOut })
+
+    expect(screen.getByText(note)).toBeInTheDocument()
+  })
+
   it('titles an estimated 1RM chart and explains it', () => {
     renderChart([[at(11, 3), 80]])
 
@@ -58,6 +67,7 @@ describe('ProgressChart', () => {
     expect(
       screen.getByText('An estimate of the heaviest weight you could lift once.'),
     ).toBeInTheDocument()
+    expect(screen.queryByText(/without weight/)).not.toBeInTheDocument()
   })
 
   it('titles a bodyweight chart "Best reps", without converting them', async () => {
