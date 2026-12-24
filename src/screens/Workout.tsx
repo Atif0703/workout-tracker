@@ -141,7 +141,7 @@ function WorkoutScreen({ id }: { id: number }) {
       const current = await repo.getWorkoutSets(id)
       const warning = !current.some((set) => set.done)
         ? {
-            title: 'Finish anyway?',
+            title: 'Discard workout?',
             description: 'No sets are confirmed, so this workout will be discarded.',
             confirmLabel: 'Discard workout',
             destructive: true,
@@ -176,8 +176,9 @@ function WorkoutScreen({ id }: { id: number }) {
     const removesWorkout = stored.length === 1 && stored[0].id === setId
     if (removesWorkout) {
       const confirmed = await confirm({
-        title: `This is the last set, so the workout of ${date} will be deleted too.`,
-        description: "This can't be undone. Delete it?",
+        title: `Delete the workout of ${date}?`,
+        description:
+          "This is the last set, so the workout will be deleted too. This can't be undone.",
         confirmLabel: 'Delete workout',
         destructive: true,
       })

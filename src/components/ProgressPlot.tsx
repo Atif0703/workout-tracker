@@ -154,7 +154,12 @@ export function ProgressPlot({ points }: { points: Point[] }) {
                   onKeyDown={(event) => move(event, index)}
                 >
                   <circle cx={cx} cy={cy} r={HIT_RADIUS} fill="transparent" />
-                  <circle className="chart-dot" cx={cx} cy={cy} r={index === selected ? 7 : dense ? 4.5 : 5} />
+                  <circle
+                    className={index === selected ? 'chart-dot selected' : 'chart-dot'}
+                    cx={cx}
+                    cy={cy}
+                    r={index === selected ? 7 : dense ? 4.5 : 5}
+                  />
                 </g>
               )}
             />

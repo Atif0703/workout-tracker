@@ -9,6 +9,9 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  // Just above the main chunk's size, so that growth is noticed. Splitting it further would
+  // gain little: all code is precached for offline use.
+  build: { chunkSizeWarningLimit: 580 },
   test: {
     environment: 'jsdom',
     // A fixed zone ahead of UTC, so tests catch code that uses UTC dates for local ones.

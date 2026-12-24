@@ -6,6 +6,7 @@ import { AppProviders } from '../components/AppProviders.tsx'
 import { db } from '../db/db.ts'
 import * as repo from '../db/repo.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
+import { readDialog } from '../test/dialog.ts'
 import { Workout } from './Workout.tsx'
 
 beforeEach(resetDatabase)
@@ -385,6 +386,7 @@ describe('finishing', () => {
     expect(await findDialog()).toHaveAccessibleName('Finish workout?')
     expect(dialog()).toHaveAccessibleDescription('Sets you have not confirmed will be removed.')
     expect(await storedSets(id)).toHaveLength(2)
+    await readDialog()
     await user.click(button('Finish'))
     expect(await screen.findByText('Today screen')).toBeInTheDocument()
     expect(dialog()).not.toBeInTheDocument()
@@ -396,11 +398,12 @@ describe('finishing', () => {
 
     const user = await finish(id)
 
-    expect(await findDialog()).toHaveAccessibleName('Finish anyway?')
+    expect(await findDialog()).toHaveAccessibleName('Discard workout?')
     expect(dialog()).toHaveAccessibleDescription(
       'No sets are confirmed, so this workout will be discarded.',
     )
     expect(await repo.getWorkout(id)).toBeDefined()
+    await readDialog()
     await user.click(button('Discard workout'))
     expect(await screen.findByText('Today screen')).toBeInTheDocument()
     expect(dialog()).not.toBeInTheDocument()
@@ -411,7 +414,7 @@ describe('finishing', () => {
     const id = await partlyDone()
 
     const user = await finish(id)
-    await findDialog()
+    await readDialog()
     await user.click(button('Cancel'))
 
     await waitFor(() => expect(button('Finish workout')).toHaveFocus())

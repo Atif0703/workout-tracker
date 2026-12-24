@@ -1,8 +1,9 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useState } from 'react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ConfirmProvider } from './ConfirmDialog.tsx'
+import { readDialog } from '../test/dialog.ts'
 import { useConfirm, type Confirm, type ConfirmOptions } from './useConfirm.ts'
 
 let confirm: Confirm
@@ -85,6 +86,7 @@ describe('useConfirm', () => {
   ])('answers with %s: %s, and returns the focus', async (_, answer, act) => {
     const { user } = renderAsker()
     await user.click(button('Ask'))
+    await readDialog()
 
     await act()
 
@@ -96,6 +98,7 @@ describe('useConfirm', () => {
   it('moves the focus to the heading if what asked is gone', async () => {
     const { user } = renderAsker()
     await user.click(button('Ask and go'))
+    await readDialog()
 
     await user.click(button('Cancel'))
 
@@ -113,6 +116,7 @@ describe('useConfirm', () => {
 
     expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
     expect(dialog()).toHaveAccessibleName('First')
+    await readDialog()
     await user.click(button('Delete workout'))
 
     expect(dialog()).toHaveAccessibleName('Second')
@@ -122,6 +126,7 @@ describe('useConfirm', () => {
 
     expect(dialog()).toHaveAccessibleName('Third')
     expect(button('Cancel')).toHaveFocus()
+    await readDialog()
     await user.click(button('Delete workout'))
 
     expect(dialog()).not.toBeInTheDocument()
@@ -136,6 +141,7 @@ describe('useConfirm', () => {
   it('leaves the focus alone if it has already moved on', async () => {
     const { user } = renderAsker()
     await user.click(button('Ask'))
+    await readDialog()
 
     await user.click(button('Cancel'))
     screen.getByRole('textbox', { name: 'Other' }).focus()
@@ -181,5 +187,97 @@ describe('useConfirm', () => {
     unmount()
 
     await waitFor(() => expect(answers).toEqual([['Open', false]]))
+  })
+})
+
+describe('a question that has only just appeared', () => {
+  const tap = (name: string, clientX = 0) =>
+    userEvent.pointer({ keys: '[MouseLeft]', target: button(name), coords: { clientX, clientY: 0 } })
+
+  it('is not confirmed by a second tap, but by a later one', async () => {
+    renderAsker()
+    await tap('Ask')
+    const confirmButton = button('Delete workout')
+
+    await tap('Delete workout')
+    await userEvent.dblClick(confirmButton)
+
+    expect(dialog()).toBeInTheDocument()
+    expect(answers).toEqual([])
+    expect(confirmButton).toBeEnabled()
+    await readDialog()
+    await tap('Delete workout')
+    await waitFor(() => expect(answers).toEqual([['Asked', true]]))
+  })
+
+  it('is not confirmed by the keyboard either', async () => {
+    const { user } = renderAsker()
+    await user.click(button('Ask'))
+    button('Delete workout').focus()
+
+    await user.keyboard('{Enter}')
+
+    expect(answers).toEqual([])
+    expect(button('Delete workout')).toHaveFocus()
+    await readDialog()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(answers).toEqual([['Asked', true]]))
+  })
+
+  it('starts afresh for the next in the queue', async () => {
+    renderAsker()
+    act(() => {
+      void ask('First')
+      void ask('Second')
+    })
+    await readDialog()
+    await tap('Delete workout')
+    expect(dialog()).toHaveAccessibleName('Second')
+
+    await tap('Delete workout')
+
+    expect(dialog()).toHaveAccessibleName('Second')
+    expect(answers).toEqual([['First', true]])
+    await readDialog()
+    await tap('Delete workout')
+    await waitFor(() =>
+      expect(answers).toEqual([
+        ['First', true],
+        ['Second', true],
+      ]),
+    )
+  })
+
+  it('is cancelled at once by Escape', async () => {
+    const { user } = renderAsker()
+    await user.click(button('Ask'))
+
+    await user.keyboard('{Escape}')
+
+    expect(dialog()).not.toBeInTheDocument()
+    await waitFor(() => expect(answers).toEqual([['Asked', false]]))
+  })
+
+  it('is cancelled at once by a tap on Cancel, unless that repeats the tap that asked', async () => {
+    renderAsker()
+    await tap('Ask', 100)
+
+    await tap('Cancel', 110)
+    expect(dialog()).toBeInTheDocument()
+
+    await tap('Cancel', 200)
+    expect(dialog()).not.toBeInTheDocument()
+    await waitFor(() => expect(answers).toEqual([['Asked', false]]))
+  })
+
+  it.each(['Cancel', 'Delete workout'])('ignores a held Enter on %s, however long', async (name) => {
+    const { user } = renderAsker()
+    await user.click(button('Ask'))
+    await readDialog()
+    button(name).focus()
+
+    // False when the key press is stopped, which also stops the click it would make.
+    expect(fireEvent.keyDown(button(name), { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(button(name), { key: 'Enter' })).toBe(true)
   })
 })

@@ -28,7 +28,7 @@ function AlertDialogContent({
       <AlertDialogPrimitive.Content asChild {...props}>
         <m.div
           data-slot="alert-dialog-content"
-          className="fixed inset-x-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 mx-auto grid max-h-[calc(100dvh-2rem)] max-w-sm gap-5 overflow-y-auto rounded-2xl border border-input bg-raised p-5 sm:inset-y-0 sm:my-auto sm:h-fit"
+          className="fixed inset-x-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 mx-auto grid max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-sm gap-5 overflow-y-auto rounded-2xl border border-input bg-raised p-5 sm:inset-y-0 sm:my-auto sm:h-fit"
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
         >

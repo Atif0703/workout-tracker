@@ -130,15 +130,19 @@
     stroke: var(--border);
   }
 
-  /* The ring in the card's colour keeps neighbouring points apart. */
+  /* Rings, which the line runs into and which stay apart when they overlap. */
   .chart-dot {
-    fill: var(--primary);
-    stroke: var(--card);
-    stroke-width: 2px;
+    fill: var(--card);
+    stroke: var(--primary);
+    stroke-width: 2.5px;
   }
 
   .chart-plot.dense .chart-dot {
-    stroke-width: 1px;
+    stroke-width: 1.5px;
+  }
+
+  .chart-dot.selected {
+    fill: var(--primary);
   }
 
   .chart-point:focus {

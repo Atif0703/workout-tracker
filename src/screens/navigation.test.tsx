@@ -6,6 +6,7 @@ import { AppProviders } from '../components/AppProviders.tsx'
 import * as repo from '../db/repo.ts'
 import { getRestStart, startRest } from '../lib/restTimers.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
+import { readDialog } from '../test/dialog.ts'
 import { ExerciseDetail } from './ExerciseDetail.tsx'
 import { Exercises } from './Exercises.tsx'
 import { Workout } from './Workout.tsx'
@@ -118,7 +119,8 @@ describe('the rest timer across screens', () => {
     await findButton('Confirm set 1')
 
     await user.click(screen.getByRole('button', { name: 'Finish workout' }))
-    await user.click(await findButton('Discard workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Discard workout' }))
 
     await screen.findByText('Today screen')
     expect(await repo.getWorkout(id)).toBeUndefined()

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppProviders } from '../components/AppProviders.tsx'
 import * as repo from '../db/repo.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
+import { readDialog } from '../test/dialog.ts'
 import { History } from './History.tsx'
 import { Workout } from './Workout.tsx'
 
@@ -150,6 +151,7 @@ describe('deleting a workout', () => {
 
     expect(await findDialog()).toHaveAccessibleName(`Delete the workout of ${show(DEC_20)}?`)
     expect(dialog()).toHaveAccessibleDescription("This can't be undone.")
+    await readDialog()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(dialog()).not.toBeInTheDocument()
     await waitFor(async () => expect(await deleteButton(show(DEC_20))).toHaveFocus())
@@ -163,7 +165,8 @@ describe('deleting a workout', () => {
     const user = renderAt('/history')
 
     await user.click(await deleteButton(show(DEC_20)))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     await waitFor(async () => expect(await rows()).toHaveLength(1))
     expect(await repo.getWorkout(newer)).toBeUndefined()
@@ -171,7 +174,8 @@ describe('deleting a workout', () => {
     expect(await workoutLink(last)).toHaveFocus()
 
     await user.click(await deleteButton(last))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     expect(await screen.findByText('No finished workouts yet.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'History' })).toHaveFocus()
@@ -183,7 +187,8 @@ describe('deleting a workout', () => {
     const user = renderAt('/history')
 
     await user.click(await deleteButton(show(LAST_YEAR, { year: 'numeric' })))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     await waitFor(async () => expect(await rows()).toHaveLength(1))
     expect(await workoutLink(show(DEC_20))).toHaveFocus()
@@ -195,7 +200,8 @@ describe('deleting a workout', () => {
     const user = renderAt('/history')
 
     await user.click(await deleteButton(show(DEC_20)))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't delete")
     expect(await rows()).toHaveLength(1)
@@ -246,10 +252,11 @@ describe('deleting the last set of a finished workout', () => {
 
     await user.click(await findButton('Delete set 1'))
 
-    expect(await findDialog()).toHaveAccessibleName(
-      `This is the last set, so the workout of ${show(DEC_20)} will be deleted too.`,
+    expect(await findDialog()).toHaveAccessibleName(`Delete the workout of ${show(DEC_20)}?`)
+    expect(dialog()).toHaveAccessibleDescription(
+      "This is the last set, so the workout will be deleted too. This can't be undone.",
     )
-    expect(dialog()).toHaveAccessibleDescription("This can't be undone. Delete it?")
+    await readDialog()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(async () => expect(await findButton('Delete set 1')).toHaveFocus())
     expect(await repo.getWorkoutSets(id)).toHaveLength(1)
@@ -264,7 +271,8 @@ describe('deleting the last set of a finished workout', () => {
     await user.keyboard('{Escape}')
     expect(dialog()).not.toBeInTheDocument()
     await user.click(await findButton('Delete set 1'))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     expect(await screen.findByText('Today screen')).toBeInTheDocument()
     expect(await repo.getWorkout(id)).toBeUndefined()
@@ -327,7 +335,8 @@ describe('deleting the last set of a finished workout', () => {
     const user = renderAt('/history', `/workout/${id}`)
 
     await user.click(await findButton('Delete set 1'))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     await waitFor(async () => expect(await heading('History')).toHaveFocus())
   })
@@ -337,7 +346,8 @@ describe('deleting the last set of a finished workout', () => {
     const user = renderAt('/', `/workout/${id}`)
 
     await user.click(await findButton('Delete set 1'))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     expect(await screen.findByText('Today screen')).toBeInTheDocument()
     expect(screen.queryByText('Workout not found.')).not.toBeInTheDocument()
@@ -350,7 +360,8 @@ describe('deleting the last set of a finished workout', () => {
     await user.click(await workoutLink(show(DEC_20)))
 
     await user.click(await findButton('Delete set 1'))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     expect(await screen.findByText('No finished workouts yet.')).toBeInTheDocument()
   })
@@ -407,7 +418,8 @@ describe('deleting the last set of a finished workout', () => {
     const user = renderAt('/history', '/', `/workout/${id}`)
 
     await user.click(await findButton('Delete set 1'))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
     await waitFor(() => expect(spy).toHaveBeenCalled())
     await user.click(screen.getByRole('button', { name: 'Delete set 1' }))
     await user.click(screen.getByRole('button', { name: 'Back' }))
@@ -438,7 +450,8 @@ describe('deleting the last set of a finished workout', () => {
     const user = renderAt(`/workout/${id}`)
 
     await user.click(await findButton('Delete set 1'))
-    await user.click(await findButton('Delete workout'))
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Delete workout' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save")
     expect(screen.getByRole('button', { name: 'Delete set 1' })).toBeInTheDocument()
