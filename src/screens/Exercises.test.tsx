@@ -1,12 +1,28 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as repo from '../db/repo.ts'
 import { exerciseId, resetDatabase } from '../test/data.ts'
 import { Exercises } from './Exercises.tsx'
 
-beforeEach(resetDatabase)
+// jsdom has neither scrolling nor media queries.
+const scrollIntoView = vi.fn()
+let reducedMotion = false
+
+beforeEach(async () => {
+  await resetDatabase()
+  Element.prototype.scrollIntoView = scrollIntoView
+  scrollIntoView.mockClear()
+  reducedMotion = false
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: reducedMotion && query === '(prefers-reduced-motion: reduce)',
+  }))
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete (Element.prototype as Partial<Element>).scrollIntoView
+})
 
 async function renderExercises() {
   const user = userEvent.setup()
@@ -80,6 +96,35 @@ describe('Exercises', () => {
 
     expect(await screen.findByRole('link', { name: /Sled Push/ })).toBeInTheDocument()
     expect(search()).toHaveValue('')
+  })
+
+  it.each([
+    [false, 'smooth'],
+    [true, 'auto'],
+  ])('brings the new row into view and focus (reduced motion: %s)', async (reduced, behavior) => {
+    reducedMotion = reduced
+    const user = await renderExercises()
+
+    await user.click(button('New exercise'))
+    await user.type(nameField(), 'Sled Push{Enter}')
+
+    const row = await screen.findByRole('link', { name: /Sled Push/ })
+    await vi.waitFor(() => expect(row).toHaveFocus())
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'center', behavior })
+    expect(scrollIntoView.mock.contexts[0]).toBe(row)
+  })
+
+  it('does that only once', async () => {
+    const user = await renderExercises()
+    await user.click(button('New exercise'))
+    await user.type(nameField(), 'Sled Push{Enter}')
+    await screen.findByRole('link', { name: /Sled Push/ })
+
+    await user.click(button('New exercise'))
+    await user.click(button('Cancel'))
+
+    expect(screen.getByRole('link', { name: /Sled Push/ })).not.toHaveFocus()
+    expect(scrollIntoView).toHaveBeenCalledOnce()
   })
 
   it('shows an error for a duplicate', async () => {

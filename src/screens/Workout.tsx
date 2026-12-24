@@ -6,6 +6,7 @@ import { RestTimer } from '../components/RestTimer.tsx'
 import { SetRow } from '../components/SetRow.tsx'
 import * as repo from '../db/repo.ts'
 import { normalizeName } from '../lib/names.ts'
+import { clearRest, getRestStart, startRest } from '../lib/restTimers.ts'
 import type { SetEntry } from '../types.ts'
 
 const REST_SECONDS = 90
@@ -47,7 +48,7 @@ function WorkoutScreen({ id }: { id: number }) {
   const [picking, setPicking] = useState(false)
   const [finishing, setFinishing] = useState(false)
   const created = useRef<{ name: string; id: number } | null>(null)
-  const [restStartedAt, setRestStartedAt] = useState<number | null>(null)
+  const [restStartedAt, setRestStartedAt] = useState(() => getRestStart(id))
   // What has failed to save and not been saved since.
   const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set())
 
@@ -111,9 +112,22 @@ function WorkoutScreen({ id }: { id: number }) {
 
       setFinishing(true)
       await repo.finishWorkout(id)
+      clearRest(id)
       navigate('/')
     })
     if (!worked) setFinishing(false)
+  }
+
+  function beginRest() {
+    const now = Date.now()
+    // Stored too, as the screen may have been left while the set was being saved.
+    startRest(id, now)
+    setRestStartedAt(now)
+  }
+
+  function dismissRest() {
+    clearRest(id)
+    setRestStartedAt(null)
   }
 
   return (
@@ -142,7 +156,7 @@ function WorkoutScreen({ id }: { id: number }) {
                   attempt(setKeys(set.id, Object.keys(patch)), () => repo.updateSet(set.id, patch))
                 }
                 onConfirm={() => {
-                  if (!isFinished) setRestStartedAt(Date.now())
+                  if (!isFinished) beginRest()
                 }}
                 onDelete={() =>
                   // Deleting the set also settles anything of it that had failed to save.
@@ -200,7 +214,11 @@ function WorkoutScreen({ id }: { id: number }) {
             </button>
           </div>
         )}
-        <RestTimer startedAt={restStartedAt} seconds={REST_SECONDS} />
+        <RestTimer
+          startedAt={isFinished ? null : restStartedAt}
+          seconds={REST_SECONDS}
+          onDismiss={dismissRest}
+        />
       </div>
     </div>
   )

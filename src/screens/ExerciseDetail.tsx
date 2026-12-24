@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useParams } from 'react-router'
+import { BackButton } from '../components/BackButton.tsx'
 import { ProgressChart } from '../components/ProgressChart.tsx'
 import * as repo from '../db/repo.ts'
 import { dateLabels, formatSets } from '../lib/format.ts'
@@ -26,10 +27,20 @@ export function ExerciseDetail() {
 function ExerciseScreen({ id }: { id: number }) {
   const data = useLiveQuery(() => loadExercise(id), [id])
 
-  if (data === undefined) return <h1>Exercise</h1>
+  const back = <BackButton fallback="/exercises" />
+
+  if (data === undefined) {
+    return (
+      <>
+        {back}
+        <h1>Exercise</h1>
+      </>
+    )
+  }
   if (data === null) {
     return (
       <>
+        {back}
         <h1>Exercise</h1>
         <p>Exercise not found.</p>
         <Link className="button" to="/exercises">
@@ -45,6 +56,7 @@ function ExerciseScreen({ id }: { id: number }) {
 
   return (
     <div className="exercise-detail">
+      {back}
       <h1>{exercise.name}</h1>
       <ProgressChart series={progressSeries(sessions)} unit={unit} />
 

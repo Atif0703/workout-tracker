@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RestTimer } from './RestTimer.tsx'
 
 const START = 1_000_000
+const onDismiss = vi.fn()
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -17,13 +18,13 @@ const tick = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
 
 describe('RestTimer', () => {
   it('shows nothing before a set is confirmed', () => {
-    render(<RestTimer startedAt={null} seconds={90} />)
+    render(<RestTimer startedAt={null} seconds={90} onDismiss={onDismiss} />)
 
     expect(screen.queryByRole('timer')).not.toBeInTheDocument()
   })
 
   it('counts down, then says the rest is over until dismissed', () => {
-    render(<RestTimer startedAt={START} seconds={90} />)
+    render(<RestTimer startedAt={START} seconds={90} onDismiss={onDismiss} />)
     expect(timer()).toHaveTextContent('1:30')
 
     tick(1000)
@@ -35,12 +36,13 @@ describe('RestTimer', () => {
     tick(600_000)
     expect(timer()).toHaveTextContent('Rest over')
 
+    expect(onDismiss).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss rest timer' }))
-    expect(screen.queryByRole('timer')).not.toBeInTheDocument()
+    expect(onDismiss).toHaveBeenCalledOnce()
   })
 
   it('catches up from the timestamp when the page becomes visible again', () => {
-    render(<RestTimer startedAt={START} seconds={90} />)
+    render(<RestTimer startedAt={START} seconds={90} onDismiss={onDismiss} />)
 
     // The clock moves on while the phone is locked, without any timer firing.
     vi.setSystemTime(START + 60_000)
@@ -49,12 +51,11 @@ describe('RestTimer', () => {
     expect(timer()).toHaveTextContent('0:30')
   })
 
-  it('restarts for a new start time, even after being dismissed', () => {
-    const { rerender } = render(<RestTimer startedAt={START} seconds={90} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss rest timer' }))
+  it('restarts for a new start time', () => {
+    const { rerender } = render(<RestTimer startedAt={START} seconds={90} onDismiss={onDismiss} />)
 
     vi.setSystemTime(START + 200_000)
-    rerender(<RestTimer startedAt={START + 200_000} seconds={90} />)
+    rerender(<RestTimer startedAt={START + 200_000} seconds={90} onDismiss={onDismiss} />)
 
     expect(timer()).toHaveTextContent('1:30')
   })

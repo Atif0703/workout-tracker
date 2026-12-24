@@ -1,9 +1,12 @@
 import { db } from '../db/db.ts'
 import * as repo from '../db/repo.ts'
+import { clearRests } from '../lib/restTimers.ts'
 
 export async function resetDatabase() {
   await db.delete()
   await db.open()
+  // Workout ids start again, so rest timers of earlier tests must go too.
+  clearRests()
 }
 
 export async function exerciseId(name: string) {

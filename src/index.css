@@ -352,6 +352,15 @@ ul {
   font-size: 0.8125rem;
 }
 
+.back {
+  align-self: flex-start;
+}
+
+/* While loading or not found, there is no column gap under it. */
+main > .back {
+  margin-bottom: var(--space);
+}
+
 .progress p {
   margin: 0 0 8px;
 }
