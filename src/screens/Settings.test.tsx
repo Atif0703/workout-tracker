@@ -131,9 +131,9 @@ describe('export', () => {
     expect([...data.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
     expect(new TextDecoder().decode(data.slice(3))).toBe(
       [
-        'date,exercise,set,weight_kg,reps',
-        '2026-12-24,Squat,1,100,5',
-        '2026-12-24,"Développé, ""incliné""",1,40,8',
+        'date,start_time,exercise,set,weight_kg,reps',
+        '2026-12-24,00:30:00,Squat,1,100,5',
+        '2026-12-24,00:30:00,"Développé, ""incliné""",1,40,8',
       ].join('\r\n'),
     )
   })

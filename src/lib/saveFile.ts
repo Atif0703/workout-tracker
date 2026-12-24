@@ -3,17 +3,18 @@ const REVOKE_DELAY = 60_000
 
 /**
  * Hands a file to the user: a download, or the share sheet in an installed app,
- * where iOS handles downloads poorly. Cancelling the share is not an error.
+ * where iOS handles downloads poorly. Cancelling the share is not an error; if sharing
+ * fails in any other way, the file is downloaded after all.
  */
 export async function saveFile(file: File): Promise<void> {
   const data = { files: [file] }
   if (window.matchMedia('(display-mode: standalone)').matches && navigator.canShare?.(data)) {
     try {
       await navigator.share(data)
+      return
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) throw error
+      if (error instanceof DOMException && error.name === 'AbortError') return
     }
-    return
   }
 
   const url = URL.createObjectURL(file)

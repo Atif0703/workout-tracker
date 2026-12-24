@@ -1,5 +1,6 @@
 import { liveQuery } from 'dexie'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toCsv } from '../lib/csv.ts'
 import type { SetEntry } from '../types.ts'
 import { db } from './db.ts'
 import * as repo from './repo.ts'
@@ -549,6 +550,24 @@ describe('exportRows', () => {
       { date: 1000, exercise: 'Squat', set: 2, weightKg: 105, reps: 3 },
       { date: 2000, exercise: 'Squat', set: 1, weightKg: 110, reps: 5 },
     ])
+  })
+})
+
+describe('a workout that crosses midnight', () => {
+  it('is exported under the day it started', async () => {
+    const started = new Date(2026, 11, 23, 23, 30).getTime()
+    const ended = new Date(2026, 11, 24, 0, 45).getTime()
+    const squat = await exerciseId('Squat')
+    const id = await startWorkoutAt(started)
+    await logSet(id, squat, 100, 5)
+    vi.spyOn(Date, 'now').mockReturnValue(ended)
+    await logSet(id, squat, 105, 3)
+    await repo.finishWorkout(id)
+
+    const [, ...lines] = toCsv(await repo.exportRows()).split('\r\n')
+
+    expect((await repo.getWorkout(id))!.finishedAt).toBe(ended)
+    expect(lines).toEqual(['2026-12-23,23:30:00,Squat,1,100,5', '2026-12-23,23:30:00,Squat,2,105,3'])
   })
 })
 

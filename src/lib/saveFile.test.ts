@@ -73,12 +73,18 @@ describe('saveFile', () => {
     share.mockRejectedValue(new DOMException('cancelled', 'AbortError'))
 
     await expect(saveFile(file)).resolves.toBeUndefined()
+    expect(downloads).toEqual([])
   })
 
-  it('rejects when sharing fails', async () => {
+  it.each([
+    ['is refused', new DOMException('denied', 'NotAllowedError')],
+    ['breaks', new TypeError('broken')],
+  ])('downloads instead when sharing %s', async (_, error) => {
     stubBrowser({ standalone: true })
-    share.mockRejectedValue(new DOMException('denied', 'NotAllowedError'))
+    share.mockRejectedValue(error)
 
-    await expect(saveFile(file)).rejects.toThrow('denied')
+    await saveFile(file)
+
+    expect(downloads).toEqual([{ name: 'data.csv', href: 'blob:data' }])
   })
 })

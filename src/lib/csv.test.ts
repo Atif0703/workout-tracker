@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { toCsv } from './csv.ts'
 
-const HEADER = 'date,exercise,set,weight_kg,reps'
+const HEADER = 'date,start_time,exercise,set,weight_kg,reps'
 
 function row(exercise: string, weightKg = 60, date = new Date(2026, 0, 5, 12).getTime()) {
   return { date, exercise, set: 1, weightKg, reps: 8 }
@@ -9,7 +9,7 @@ function row(exercise: string, weightKg = 60, date = new Date(2026, 0, 5, 12).ge
 
 /** The exercise column of a one-row export whose other columns are the row() defaults. */
 function exerciseField(name: string) {
-  return toCsv([row(name)]).slice(`${HEADER}\r\n2026-01-05,`.length, -',1,60,8'.length)
+  return toCsv([row(name)]).slice(`${HEADER}\r\n2026-01-05,12:00:00,`.length, -',1,60,8'.length)
 }
 
 describe('toCsv', () => {
@@ -19,7 +19,16 @@ describe('toCsv', () => {
 
   it('separates rows with CRLF', () => {
     expect(toCsv([row('Squat'), { ...row('Bench Press'), set: 2 }])).toBe(
-      `${HEADER}\r\n2026-01-05,Squat,1,60,8\r\n2026-01-05,Bench Press,2,60,8`,
+      `${HEADER}\r\n2026-01-05,12:00:00,Squat,1,60,8\r\n2026-01-05,12:00:00,Bench Press,2,60,8`,
+    )
+  })
+
+  it('tells two workouts on one day apart by their local start time', () => {
+    const starting = (hour: number, minute: number, second: number) =>
+      row('Squat', 60, new Date(2026, 0, 5, hour, minute, second).getTime())
+
+    expect(toCsv([starting(7, 5, 9), starting(18, 30, 0)])).toBe(
+      `${HEADER}\r\n2026-01-05,07:05:09,Squat,1,60,8\r\n2026-01-05,18:30:00,Squat,1,60,8`,
     )
   })
 
@@ -40,7 +49,7 @@ describe('toCsv', () => {
     [62.5, '62.5'],
     [0, '0'],
   ])('writes %d kg as %s', (weightKg, written) => {
-    expect(toCsv([row('Squat', weightKg)])).toBe(`${HEADER}\r\n2026-01-05,Squat,1,${written},8`)
+    expect(toCsv([row('Squat', weightKg)])).toBe(`${HEADER}\r\n2026-01-05,12:00:00,Squat,1,${written},8`)
   })
 
   it.each([
