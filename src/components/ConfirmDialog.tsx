@@ -119,8 +119,9 @@ function QuestionDialog({ request, openedBy, onCloseAutoFocus }: QuestionDialogP
     return () => cancelAnimationFrame(frame)
   }, [openedBy])
 
-  const isTooSoon = () =>
-    shownAt.current === null || performance.now() - shownAt.current < READING_TIME
+  // By when the tap was made, not when it is handled: a busy app may get to it much later.
+  const isTooSoon = (event: Event) =>
+    shownAt.current === null || event.timeStamp - shownAt.current < READING_TIME
 
   /** Whether a tap is where the one that led to the question was: likely a double tap. */
   function repeatsOpeningTap(event: MouseEvent) {
@@ -148,7 +149,7 @@ function QuestionDialog({ request, openedBy, onCloseAutoFocus }: QuestionDialogP
           {/* Preventing a click's default keeps the dialog open. */}
           <AlertDialogCancel
             onClick={(event) => {
-              if (isTooSoon() && repeatsOpeningTap(event.nativeEvent)) event.preventDefault()
+              if (isTooSoon(event.nativeEvent) && repeatsOpeningTap(event.nativeEvent)) event.preventDefault()
             }}
           >
             Cancel
@@ -156,7 +157,7 @@ function QuestionDialog({ request, openedBy, onCloseAutoFocus }: QuestionDialogP
           <AlertDialogAction
             variant={options.destructive ? 'destructive' : 'default'}
             onClick={(event) => {
-              if (isTooSoon()) event.preventDefault()
+              if (isTooSoon(event.nativeEvent)) event.preventDefault()
               // Before the dialog closes, which would answer false.
               else settle(true)
             }}

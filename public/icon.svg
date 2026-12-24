@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A barbell. Kept within a circle of radius 204, which a maskable icon must show. -->
+  <rect width="512" height="512" fill="#0d0d0f"/>
+  <g fill="#c6f135">
+    <rect x="62" y="236" width="388" height="40" rx="12"/>
+    <rect x="86" y="178" width="38" height="156" rx="16"/>
+    <rect x="140" y="138" width="52" height="236" rx="20"/>
+    <rect x="320" y="138" width="52" height="236" rx="20"/>
+    <rect x="388" y="178" width="38" height="156" rx="16"/>
+  </g>
+</svg>

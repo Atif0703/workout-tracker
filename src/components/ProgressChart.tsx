@@ -1,16 +1,9 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { dateLabels, formatValue } from '../lib/format.ts'
 import type { progressSeries } from '../lib/stats.ts'
 import { toDisplay } from '../lib/units.ts'
 import type { Unit } from '../types.ts'
-
-// The charting library is large, so it is only fetched once there is something to draw.
-const ProgressPlot = lazy(() =>
-  import('./ProgressPlot.tsx').then(
-    (module) => ({ default: module.ProgressPlot }),
-    () => ({ default: () => <p className="chart-plot px-4 text-muted-foreground">Couldn't load the chart.</p> }),
-  ),
-)
+import { LazyProgressPlot } from './LazyProgressPlot.tsx'
 
 interface Props {
   series: ReturnType<typeof progressSeries>
@@ -50,7 +43,7 @@ export function ProgressChart({ series: { metric, points }, unit }: Props) {
           </>
         }
       >
-        <ProgressPlot points={shown} />
+        <LazyProgressPlot points={shown} />
       </Suspense>
       <p className="px-4 tabular-nums">
         Latest: {latest.text} on {latest.label}. Best: {best.text} on {best.label}.{' '}

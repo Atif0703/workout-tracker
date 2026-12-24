@@ -7,3 +7,13 @@ import { afterEach } from 'vitest'
 configure({ asyncUtilTimeout: 5000 })
 
 afterEach(cleanup)
+
+// Browsers stamp events on performance.now()'s clock, but jsdom uses Date.now(), which some
+// tests stop. Taking off the event's age works with either.
+const epochStamp = Object.getOwnPropertyDescriptor(Event.prototype, 'timeStamp')!.get!
+Object.defineProperty(Event.prototype, 'timeStamp', {
+  configurable: true,
+  get(this: Event) {
+    return performance.now() - (Date.now() - (epochStamp.call(this) as number))
+  },
+})

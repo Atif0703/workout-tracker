@@ -248,6 +248,36 @@ describe('a question that has only just appeared', () => {
     )
   })
 
+  /** A tap made now, which the app only gets to when it is dispatched. */
+  const tapMadeNow = (clientX: number) =>
+    new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX })
+
+  it.each(['Cancel', 'Delete workout'])(
+    'ignores a tap on %s made too soon, though it is handled late',
+    async (name) => {
+      renderAsker()
+      await tap('Ask', 100)
+      const early = tapMadeNow(100)
+
+      await readDialog()
+      fireEvent(button(name), early)
+
+      expect(dialog()).toBeInTheDocument()
+      expect(answers).toEqual([])
+    },
+  )
+
+  it('is cancelled by the keyboard once it has been read', async () => {
+    const { user } = renderAsker()
+    await user.click(button('Ask'))
+    await readDialog()
+
+    // The focus starts on Cancel.
+    await user.keyboard(' ')
+
+    await waitFor(() => expect(answers).toEqual([['Asked', false]]))
+  })
+
   it('is cancelled at once by Escape', async () => {
     const { user } = renderAsker()
     await user.click(button('Ask'))
