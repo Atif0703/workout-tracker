@@ -167,3 +167,19 @@ exportRows(): Promise<Parameters<typeof toCsv>[0]>
 - [ ] Run `npm test` and `npm run build`; both pass.
 - [ ] In a 375px-wide browser on the production build: log a workout, finish it, log a second one with pre-filled numbers, check the chart shows two points, reload mid-workout, then stop the server and confirm the app still opens.
 - [ ] README: how to run it, and that installing on a phone needs the app hosted over HTTPS. Commit.
+
+### Task 8: Redesign (runs after Task 6 and before Task 7)
+
+Added 2026-12-24 at the user's request: a solid front end built with modern libraries. Look: "Bold gym" (dark, large numbers, lime accent).
+
+**Files:** Modify `vite.config.ts`, `tsconfig*.json`, `src/index.css`, `src/screens/*`, `src/components/*`; create `components.json`, `src/lib/utils.ts`, `src/components/ui/*`, `src/components/ConfirmDialog.tsx`
+
+**Interfaces:** Consumes every existing screen and repo function unchanged. Produces theme tokens in `src/index.css` and `useConfirm(): (options: { title: string; description?: string; confirmLabel: string; destructive?: boolean }) => Promise<boolean>`.
+
+- [ ] Add Tailwind CSS v4 (`@tailwindcss/vite`), shadcn/ui (only the components used), `lucide-react` icons and Motion. No other UI library.
+- [ ] Define the theme once as CSS variables: background `#0d0d0f`, surface `#19191d`, raised `#26262c`, text `#f5f5f5`, muted text `#a0a0a8`, accent `#c6f135`, text on accent `#14180a`. Dark only.
+- [ ] Write failing tests for `useConfirm` (confirm, cancel, Escape, focus returns), then replace every `window.confirm` with it. Queued set deletions still ask one at a time.
+- [ ] Restyle Today, Workout, History, Exercises, ExerciseDetail, Settings, the nav bar (icon and label), the rest timer and the chart. Set numbers are large; exercises sit in cards; a confirmed set is unmistakable.
+- [ ] Add small Motion transitions: set confirmed, set added or removed, dialog and picker opening. All respect reduced motion and never delay input or saving.
+- [ ] Remove the CSS that Tailwind replaces. Behaviour, accessible names, 44px targets and 16px input text stay as they are.
+- [ ] Run `npm test`, `npm run build` and `npm run lint`; check every screen at 320px, 375px and desktop width. Commit.
