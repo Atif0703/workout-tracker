@@ -1,5 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
+import { Download } from 'lucide-react'
 import { useState } from 'react'
+import { ScreenTitle } from '../components/ScreenTitle.tsx'
+import { Button } from '../components/ui/button.tsx'
 import * as repo from '../db/repo.ts'
 import { localDay, toCsv } from '../lib/csv.ts'
 import { saveFile } from '../lib/saveFile.ts'
@@ -46,43 +49,48 @@ export function Settings() {
   }
 
   return (
-    <div className="settings">
-      <h1>Settings</h1>
+    <div className="flex flex-col gap-4">
+      <ScreenTitle>Settings</ScreenTitle>
       {unit && (
-        <fieldset>
-          <legend>Weight unit</legend>
-          {UNITS.map((choice) => (
-            <label key={choice}>
-              <input
-                type="radio"
-                name="unit"
-                checked={unit === choice}
-                onChange={() => void chooseUnit(choice)}
-              />
-              {choice}
-            </label>
-          ))}
+        <fieldset className="card px-4 pb-4">
+          {/* Floated, as a legend otherwise sits on the card's edge. */}
+          <legend className="heading float-left w-full pt-4 pb-3">Weight unit</legend>
+          <div className="clear-both flex gap-1 rounded-lg border border-input bg-background p-1">
+            {UNITS.map((choice) => (
+              <label
+                key={choice}
+                className="relative flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-md font-display text-xl font-bold text-muted-foreground transition-colors duration-150 has-checked:bg-foreground has-checked:text-background has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-foreground"
+              >
+                <input
+                  type="radio"
+                  name="unit"
+                  className="absolute inset-0 cursor-pointer appearance-none outline-none"
+                  checked={unit === choice}
+                  onChange={() => void chooseUnit(choice)}
+                />
+                {choice}
+              </label>
+            ))}
+          </div>
         </fieldset>
       )}
-      <button
-        type="button"
-        className="primary"
-        disabled={rows === undefined}
-        onClick={() => void exportCsv()}
-      >
-        Export CSV
-      </button>
-      {nothing && rows?.length === 0 && (
-        <p role="status">Nothing to export yet. Finish a workout first.</p>
-      )}
-      {error && (
-        <p role="alert" className="field-error">
-          {error}
+      <div className="card flex flex-col gap-3 p-4">
+        <p className="text-muted-foreground">
+          Workouts are stored only on this device, so export them to keep a copy.
         </p>
-      )}
-      <p className="muted">
-        Workouts are stored only on this device, so export them to keep a copy.
-      </p>
+        <Button type="button" disabled={rows === undefined} onClick={() => void exportCsv()}>
+          <Download aria-hidden />
+          Export CSV
+        </Button>
+        {nothing && rows?.length === 0 && (
+          <p role="status">Nothing to export yet. Finish a workout first.</p>
+        )}
+        {error && (
+          <p role="alert" className="text-danger">
+            {error}
+          </p>
+        )}
+      </div>
     </div>
   )
 }

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { cn } from '../lib/utils.ts'
+import { Button } from './ui/button.tsx'
 
 interface Props {
   /** When the rest began, in ms since the epoch; null shows nothing. */
@@ -33,13 +35,37 @@ function Countdown({ endsAt, onDismiss }: { endsAt: number; onDismiss: () => voi
   const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
 
   return (
-    <div className="rest-timer">
-      <div role="timer" aria-label="Rest timer" className="rest-timer-time">
-        {left > 0 ? `Rest ${clock}` : 'Rest over'}
+    <div
+      className={cn(
+        'flex items-center justify-between gap-2 rounded-xl border-2 py-1.5 pr-2 pl-4 transition-colors duration-150',
+        left > 0
+          ? 'border-primary bg-primary text-primary-foreground'
+          : 'border-foreground bg-raised',
+      )}
+    >
+      <div
+        role="timer"
+        aria-label="Rest timer"
+        className="flex items-baseline gap-3 font-display text-4xl leading-none font-extrabold tabular-nums"
+      >
+        {left > 0 ? (
+          <>
+            <span className="font-sans text-base font-bold">Rest </span>
+            {clock}
+          </>
+        ) : (
+          'Rest over'
+        )}
       </div>
-      <button type="button" aria-label="Dismiss rest timer" onClick={onDismiss}>
+      <Button
+        type="button"
+        variant="ghost"
+        className="text-inherit"
+        aria-label="Dismiss rest timer"
+        onClick={onDismiss}
+      >
         Dismiss
-      </button>
+      </Button>
     </div>
   )
 }

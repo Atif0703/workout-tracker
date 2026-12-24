@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AppProviders } from '../components/AppProviders.tsx'
 import * as repo from '../db/repo.ts'
 import { getRestStart, startRest } from '../lib/restTimers.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
@@ -24,12 +25,14 @@ afterEach(() => {
 function renderAt(path: string) {
   render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/" element={<p>Today screen</p>} />
-        <Route path="/workout/:id" element={<Workout />} />
-        <Route path="/exercises" element={<Exercises />} />
-        <Route path="/exercises/:id" element={<ExerciseDetail />} />
-      </Routes>
+      <AppProviders>
+        <Routes>
+          <Route path="/" element={<p>Today screen</p>} />
+          <Route path="/workout/:id" element={<Workout />} />
+          <Route path="/exercises" element={<Exercises />} />
+          <Route path="/exercises/:id" element={<ExerciseDetail />} />
+        </Routes>
+      </AppProviders>
     </MemoryRouter>,
   )
   return userEvent.setup()
@@ -111,11 +114,11 @@ describe('the rest timer across screens', () => {
 
   it('is cleared by discarding the workout', async () => {
     const { id, user } = await restThenLeave()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     await user.click(await findButton('Undo set 1'))
     await findButton('Confirm set 1')
 
     await user.click(screen.getByRole('button', { name: 'Finish workout' }))
+    await user.click(await findButton('Discard workout'))
 
     await screen.findByText('Today screen')
     expect(await repo.getWorkout(id)).toBeUndefined()
@@ -177,6 +180,16 @@ describe('Back on an exercise page', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }))
 
     expect(await heading('Exercises')).toBeInTheDocument()
+  })
+})
+
+describe('the focus', () => {
+  it('goes to the heading of the next screen when what had it is gone', async () => {
+    const user = renderAt('/exercises')
+
+    await user.click(await screen.findByRole('link', { name: 'Squat' }))
+
+    expect(await heading('Squat')).toHaveFocus()
   })
 })
 

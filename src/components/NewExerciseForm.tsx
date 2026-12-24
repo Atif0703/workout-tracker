@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { ExerciseNameError } from '../db/repo.ts'
+import { Button } from './ui/button.tsx'
 
 interface Props {
   initialName: string
@@ -37,11 +38,12 @@ export function NewExerciseForm({ initialName, onSave, onCancel }: Props) {
   }
 
   return (
-    <form className="new-exercise-form" onSubmit={(event) => void submit(event)}>
-      <label htmlFor={fieldId}>Exercise name</label>
+    <form className="card flex flex-col gap-3 p-4" onSubmit={(event) => void submit(event)}>
+      <label htmlFor={fieldId} className="font-semibold">Exercise name</label>
       <input
         id={fieldId}
         type="text"
+        className="field"
         autoComplete="off"
         autoCapitalize="words"
         autoFocus
@@ -54,17 +56,23 @@ export function NewExerciseForm({ initialName, onSave, onCancel }: Props) {
         }}
       />
       {error && (
-        <p id={errorId} role="alert" className="field-error">
+        <p id={errorId} role="alert" className="text-danger">
           {error}
         </p>
       )}
-      <div className="form-actions">
-        <button type="submit" className="primary" disabled={saving}>
+      <div className="flex gap-2">
+        <Button type="submit" className="flex-1" disabled={saving}>
           Save
-        </button>
-        <button type="button" disabled={saving} onClick={onCancel}>
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          className="flex-1"
+          disabled={saving}
+          onClick={onCancel}
+        >
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   )

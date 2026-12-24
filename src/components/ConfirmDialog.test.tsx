@@ -1,0 +1,185 @@
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useEffect, useState } from 'react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { ConfirmProvider } from './ConfirmDialog.tsx'
+import { useConfirm, type Confirm, type ConfirmOptions } from './useConfirm.ts'
+
+let confirm: Confirm
+/** Every answer, in the order it arrived. */
+let answers: [string, boolean][]
+
+beforeEach(() => {
+  answers = []
+})
+
+const DELETE: ConfirmOptions = {
+  title: 'Delete the workout?',
+  description: "This can't be undone.",
+  confirmLabel: 'Delete workout',
+  destructive: true,
+}
+
+async function ask(name: string, options: ConfirmOptions = { ...DELETE, title: name }) {
+  answers.push([name, await confirm(options)])
+}
+
+/** A screen that asks. */
+function Asker() {
+  const confirmHere = useConfirm()
+  useEffect(() => {
+    confirm = confirmHere
+  }, [confirmHere])
+  const [removed, setRemoved] = useState(false)
+  return (
+    <>
+      <h1 tabIndex={-1}>Screen</h1>
+      <button type="button" onClick={() => void ask('Asked', DELETE)}>
+        Ask
+      </button>
+      {!removed && (
+        <button
+          type="button"
+          onClick={() => {
+            setRemoved(true)
+            void ask('Asked', DELETE)
+          }}
+        >
+          Ask and go
+        </button>
+      )}
+      <input aria-label="Other" />
+    </>
+  )
+}
+
+function renderAsker() {
+  const tree = (shown: boolean) => (
+    <ConfirmProvider>
+      {shown ? <Asker /> : <h1 tabIndex={-1}>Another screen</h1>}
+    </ConfirmProvider>
+  )
+  const view = render(tree(true))
+  return { ...view, leave: () => view.rerender(tree(false)), user: userEvent.setup() }
+}
+
+const dialog = () => screen.queryByRole('alertdialog')
+const button = (name: string) => screen.getByRole('button', { name })
+
+describe('useConfirm', () => {
+  it('shows the question, with the focus on Cancel', async () => {
+    const { user } = renderAsker()
+
+    await user.click(button('Ask'))
+
+    expect(dialog()).toHaveAccessibleName('Delete the workout?')
+    expect(dialog()).toHaveAccessibleDescription("This can't be undone.")
+    expect(button('Cancel')).toHaveFocus()
+    expect(answers).toEqual([])
+  })
+
+  it.each([
+    ['the confirm button', true, () => userEvent.click(button('Delete workout'))],
+    ['Cancel', false, () => userEvent.click(button('Cancel'))],
+    ['Escape', false, () => userEvent.keyboard('{Escape}')],
+  ])('answers with %s: %s, and returns the focus', async (_, answer, act) => {
+    const { user } = renderAsker()
+    await user.click(button('Ask'))
+
+    await act()
+
+    await waitFor(() => expect(answers).toEqual([['Asked', answer]]))
+    expect(dialog()).not.toBeInTheDocument()
+    await waitFor(() => expect(button('Ask')).toHaveFocus())
+  })
+
+  it('moves the focus to the heading if what asked is gone', async () => {
+    const { user } = renderAsker()
+    await user.click(button('Ask and go'))
+
+    await user.click(button('Cancel'))
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Screen' })).toHaveFocus())
+  })
+
+  it('asks one question at a time, in order', async () => {
+    const { user } = renderAsker()
+    button('Ask').focus()
+    act(() => {
+      void ask('First')
+      void ask('Second')
+      void ask('Third')
+    })
+
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+    expect(dialog()).toHaveAccessibleName('First')
+    await user.click(button('Delete workout'))
+
+    expect(dialog()).toHaveAccessibleName('Second')
+    // Not on the button that was just pressed, which would answer this one too.
+    expect(button('Cancel')).toHaveFocus()
+    await user.keyboard('{Escape}')
+
+    expect(dialog()).toHaveAccessibleName('Third')
+    expect(button('Cancel')).toHaveFocus()
+    await user.click(button('Delete workout'))
+
+    expect(dialog()).not.toBeInTheDocument()
+    expect(answers).toEqual([
+      ['First', true],
+      ['Second', false],
+      ['Third', true],
+    ])
+    await waitFor(() => expect(button('Ask')).toHaveFocus())
+  })
+
+  it('leaves the focus alone if it has already moved on', async () => {
+    const { user } = renderAsker()
+    await user.click(button('Ask'))
+
+    await user.click(button('Cancel'))
+    screen.getByRole('textbox', { name: 'Other' }).focus()
+    // The dialog returns the focus in a timer.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    expect(screen.getByRole('textbox', { name: 'Other' })).toHaveFocus()
+  })
+
+  it('answers false to everything still open or waiting when the asker goes', async () => {
+    const { leave } = renderAsker()
+    act(() => {
+      void ask('Open')
+      void ask('Waiting')
+    })
+
+    leave()
+
+    expect(dialog()).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(answers).toEqual([
+        ['Open', false],
+        ['Waiting', false],
+      ]),
+    )
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Another screen' })).toHaveFocus())
+  })
+
+  it('answers false, without asking, once the asker has gone', async () => {
+    const { leave } = renderAsker()
+    leave()
+
+    await act(() => ask('Late'))
+
+    expect(answers).toEqual([['Late', false]])
+    expect(dialog()).not.toBeInTheDocument()
+  })
+
+  it('answers false when everything goes', async () => {
+    const { unmount } = renderAsker()
+    act(() => void ask('Open'))
+
+    unmount()
+
+    await waitFor(() => expect(answers).toEqual([['Open', false]]))
+  })
+})

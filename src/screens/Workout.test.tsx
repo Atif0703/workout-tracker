@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AppProviders } from '../components/AppProviders.tsx'
 import { db } from '../db/db.ts'
 import * as repo from '../db/repo.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
@@ -16,10 +17,12 @@ afterEach(() => {
 function renderWorkout(id: number | string) {
   return render(
     <MemoryRouter initialEntries={[`/workout/${id}`]}>
-      <Routes>
-        <Route path="/" element={<p>Today screen</p>} />
-        <Route path="/workout/:id" element={<Workout />} />
-      </Routes>
+      <AppProviders>
+        <Routes>
+          <Route path="/" element={<p>Today screen</p>} />
+          <Route path="/workout/:id" element={<Workout />} />
+        </Routes>
+      </AppProviders>
     </MemoryRouter>,
   )
 }
@@ -356,10 +359,13 @@ describe('finishing', () => {
     const user = userEvent.setup()
     renderWorkout(id)
     await user.click(await findButton('Finish workout'))
+    return user
   }
 
+  const dialog = () => screen.queryByRole('alertdialog')
+  const findDialog = () => screen.findByRole('alertdialog')
+
   it('goes to Today without asking when every set is done', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const id = await partlyDone()
     const [, second] = await storedSets(id)
     await repo.updateSet(second.id, { done: true })
@@ -367,46 +373,122 @@ describe('finishing', () => {
     await finish(id)
 
     expect(await screen.findByText('Today screen')).toBeInTheDocument()
-    expect(confirm).not.toHaveBeenCalled()
+    expect(dialog()).not.toBeInTheDocument()
     expect((await repo.getWorkout(id))!.finishedAt).not.toBeNull()
   })
 
   it('warns that unconfirmed sets will be removed', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const id = await partlyDone()
 
-    await finish(id)
+    const user = await finish(id)
 
+    expect(await findDialog()).toHaveAccessibleName('Finish workout?')
+    expect(dialog()).toHaveAccessibleDescription('Sets you have not confirmed will be removed.')
+    expect(await storedSets(id)).toHaveLength(2)
+    await user.click(button('Finish'))
     expect(await screen.findByText('Today screen')).toBeInTheDocument()
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      'Sets you have not confirmed will be removed. Finish workout?',
-    )
+    expect(dialog()).not.toBeInTheDocument()
     expect(await storedSets(id)).toHaveLength(1)
   })
 
   it('warns that a workout with nothing confirmed will be discarded', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const id = await workoutWith('Squat')
 
-    await finish(id)
+    const user = await finish(id)
 
-    expect(await screen.findByText('Today screen')).toBeInTheDocument()
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      'No sets are confirmed, so this workout will be discarded. Finish anyway?',
+    expect(await findDialog()).toHaveAccessibleName('Finish anyway?')
+    expect(dialog()).toHaveAccessibleDescription(
+      'No sets are confirmed, so this workout will be discarded.',
     )
+    expect(await repo.getWorkout(id)).toBeDefined()
+    await user.click(button('Discard workout'))
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(dialog()).not.toBeInTheDocument()
     expect(await repo.getWorkout(id)).toBeUndefined()
   })
 
-  it('changes nothing when the warning is cancelled', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  it('changes nothing when the warning is cancelled, and can be tried again', async () => {
     const id = await partlyDone()
 
-    await finish(id)
+    const user = await finish(id)
+    await findDialog()
+    await user.click(button('Cancel'))
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled())
+    await waitFor(() => expect(button('Finish workout')).toHaveFocus())
     expect(screen.queryByText('Today screen')).not.toBeInTheDocument()
     expect((await repo.getWorkout(id))!.finishedAt).toBeNull()
     expect(await storedSets(id)).toHaveLength(2)
+    await user.click(button('Finish workout'))
+    expect(await findDialog()).toBeInTheDocument()
+  })
+
+  it('asks once on a double tap', async () => {
+    const id = await partlyDone()
+    renderWorkout(id)
+    await findButton('Finish workout')
+
+    fireEvent.click(button('Finish workout'))
+    fireEvent.click(button('Finish workout'))
+    await findDialog()
+    // Read after both taps have read the sets.
+    await act(() => storedSets(id))
+    fireEvent.click(button('Cancel'))
+    await act(() => storedSets(id))
+
+    expect(dialog()).not.toBeInTheDocument()
+  })
+})
+
+describe('a deleted set that is fading out', () => {
+  const rows = () => screen.getAllByRole('listitem', { hidden: true })
+
+  it('cannot be used or read out, and then goes', async () => {
+    await finishedWorkout([
+      ['Squat', 100, 5],
+      ['Squat', 105, 3],
+    ])
+    const id = await workoutWith('Squat')
+    renderWorkout(id)
+    await findReps(2)
+    const [deleted, kept] = rows()
+
+    fireEvent.click(button('Delete set 1'))
+    await waitFor(() => expect(deleted).toHaveAttribute('inert'))
+
+    expect(deleted).toBeInTheDocument()
+    expect(deleted).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getAllByRole('listitem')).toEqual([kept])
+    // The one that is left has its number, and only that one.
+    expect(within(kept).getByRole('textbox', { name: 'Set 1 reps' })).toHaveValue('3')
+    expect(screen.getAllByRole('button', { name: 'Delete set 1' })).toHaveLength(1)
+    await waitFor(() => expect(deleted).not.toBeInTheDocument())
+    expect(kept).toBeInTheDocument()
+    expect(kept).not.toHaveAttribute('inert')
+  })
+
+  it('leaves the focus, cursor and text of a set being typed in alone', async () => {
+    await finishedWorkout([
+      ['Squat', 100, 5],
+      ['Squat', 105, 3],
+    ])
+    const id = await workoutWith('Squat')
+    const user = userEvent.setup()
+    renderWorkout(id)
+    const field = (await findReps(2)) as HTMLInputElement
+    const [deleted] = rows()
+    await user.type(field, '45')
+    await user.keyboard('{ArrowLeft}')
+
+    fireEvent.click(button('Delete set 1'))
+    await waitFor(() => expect(deleted).toHaveAttribute('inert'))
+    await user.keyboard('0')
+    await waitFor(() => expect(deleted).not.toBeInTheDocument())
+
+    expect(reps(1)).toBe(field)
+    expect(field).toHaveFocus()
+    expect(field).toHaveValue('3405')
+    expect(field.selectionStart).toBe(3)
+    await expectStored(id, { reps: 3405 })
   })
 })
 

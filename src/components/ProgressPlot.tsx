@@ -18,6 +18,8 @@ const HIT_RADIUS = 12
 // Constants, because a new object or function on an axis makes Recharts draw the points anew.
 const MARGIN = { top: 8, right: 4, bottom: 0, left: 0 }
 const DATE_PADDING = { left: 8, right: 8 }
+// Recharts writes this as an inline style, which a stylesheet could not change.
+const VALUE_TICK = { fill: 'var(--muted-foreground)' }
 
 interface Point {
   date: number
@@ -92,10 +94,13 @@ export function ProgressPlot({ points }: { points: Point[] }) {
       <p className="chart-readout" role="status">
         {current ? (
           <>
-            {current.label}: <strong>{current.text}</strong>
+            <span>{current.label}: </span>
+            <strong className="font-display text-3xl leading-none font-extrabold text-foreground tabular-nums">
+              {current.text}
+            </strong>
           </>
         ) : (
-          <span className="muted">Tap a point for its date and value.</span>
+          'Tap a point for its date and value.'
         )}
       </p>
       <div
@@ -129,11 +134,12 @@ export function ProgressPlot({ points }: { points: Point[] }) {
               width={40}
               axisLine={false}
               tickLine={false}
+              tick={VALUE_TICK}
             />
             <Line
               dataKey="value"
-              stroke="var(--color-chart)"
-              strokeWidth={2}
+              stroke="var(--primary)"
+              strokeWidth={3}
               isAnimationActive={false}
               activeDot={false}
               dot={({ cx, cy, index }) => (

@@ -1,7 +1,11 @@
+import { Check, X } from 'lucide-react'
+import * as m from 'motion/react-m'
 import { useRef, useState } from 'react'
 import { toFieldText, toKg } from '../lib/units.ts'
+import { cn } from '../lib/utils.ts'
 import { parseSet } from '../lib/validate.ts'
 import type { SetEntry, Unit } from '../types.ts'
+import { Button } from './ui/button.tsx'
 
 export type SetPatch = Partial<Pick<SetEntry, 'weightKg' | 'reps' | 'done'>>
 
@@ -67,14 +71,28 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
   const flag = (text: string, fieldIsValid: boolean) =>
     !fieldIsValid && (text !== '' || set.done)
 
+  const fieldClass = cn(
+    'field h-14 w-full px-0 text-center font-display text-[1.625rem] leading-none font-bold tabular-nums transition-colors duration-150 xs:text-[2rem]',
+    set.done && 'border-primary bg-transparent',
+  )
+
   return (
-    <li className={set.done ? 'set-row done' : 'set-row'}>
-      <span className="set-number" aria-hidden="true">
+    <div
+      className={cn(
+        'grid grid-cols-(--set-columns) items-center gap-1 rounded-xl p-1 transition-colors duration-150 xs:gap-1.5',
+        set.done && 'bg-primary/15',
+      )}
+    >
+      <span
+        className="text-center font-display text-lg font-bold text-muted-foreground tabular-nums"
+        aria-hidden="true"
+      >
         {number}
       </span>
       <input
         type="text"
         inputMode="decimal"
+        className={fieldClass}
         autoComplete="off"
         aria-label={`Set ${number} weight (${unit})`}
         aria-invalid={flag(weight, parseSet(weight, '1') !== null)}
@@ -87,6 +105,7 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
       <input
         type="text"
         inputMode="numeric"
+        className={fieldClass}
         autoComplete="off"
         aria-label={`Set ${number} reps`}
         aria-invalid={flag(reps, parseSet('0', reps) !== null)}
@@ -96,18 +115,27 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
           void save(weight, event.target.value)
         }}
       />
-      <button
+      <Button
         type="button"
-        className="confirm-set"
+        variant={set.done ? 'default' : 'secondary'}
+        className={cn('h-14 w-full px-0', !set.done && 'text-muted-foreground')}
         aria-label={`${set.done ? 'Undo' : 'Confirm'} set ${number}`}
         disabled={!set.done && !isValid}
         onClick={() => void toggleDone()}
       >
-        ✓
-      </button>
-      <button type="button" className="delete-set" aria-label={`Delete set ${number}`} onClick={onDelete}>
-        ✕
-      </button>
-    </li>
+        <m.span initial={false} animate={{ scale: set.done ? [0.6, 1.2, 1] : 1 }}>
+          <Check aria-hidden strokeWidth={3.5} className="size-7" />
+        </m.span>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost-destructive"
+        className="h-14 px-0"
+        aria-label={`Delete set ${number}`}
+        onClick={onDelete}
+      >
+        <X aria-hidden />
+      </Button>
+    </div>
   )
 }

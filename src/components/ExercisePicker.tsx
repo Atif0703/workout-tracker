@@ -1,8 +1,11 @@
+import { Plus } from 'lucide-react'
+import * as m from 'motion/react-m'
 import { useState } from 'react'
 import { filterByName, normalizeName } from '../lib/names.ts'
 import type { Exercise } from '../types.ts'
 import { ExerciseSearch } from './ExerciseSearch.tsx'
 import { NewExerciseForm } from './NewExerciseForm.tsx'
+import { Button } from './ui/button.tsx'
 
 interface Props {
   /** Those that can be picked. */
@@ -32,32 +35,44 @@ export function ExercisePicker({ exercises, added, onPick, onCreate, onCancel }:
   }
 
   return (
-    <div className="picker">
+    <m.div
+      className="flex flex-col gap-3"
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+    >
       <ExerciseSearch search={search} onSearch={setSearch} onNew={() => setCreating(true)}>
-        <button type="button" onClick={onCancel}>
+        <Button type="button" variant="ghost" className="px-2" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </ExerciseSearch>
-      {alreadyAdded && <p className="muted">Already in this workout</p>}
+      {alreadyAdded && <p className="text-muted-foreground">Already in this workout</p>}
       {matches.length === 0 && (
         <>
-          {!alreadyAdded && <p className="muted">No matching exercises.</p>}
+          {!alreadyAdded && <p className="text-muted-foreground">No matching exercises.</p>}
           {name && !isTaken && (
-            <button type="button" onClick={() => setCreating(true)}>
+            <Button
+              type="button"
+              variant="secondary"
+              className="wrap-anywhere"
+              onClick={() => setCreating(true)}
+            >
               Add "{name}"
-            </button>
+            </Button>
           )}
         </>
       )}
-      <ul>
-        {matches.map(({ id, name }) => (
-          <li key={id}>
-            <button type="button" onClick={() => onPick(id)}>
-              {name}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
+      {matches.length > 0 && (
+        <ul className="card divide-y overflow-hidden">
+          {matches.map(({ id, name }) => (
+            <li key={id}>
+              <button type="button" className="row-link font-medium" onClick={() => onPick(id)}>
+                <span className="flex-1">{name}</span>
+                <Plus aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </m.div>
   )
 }

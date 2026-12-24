@@ -14,7 +14,7 @@ export function WorkoutSummary({ sets, names }: Props) {
   return (
     <>
       {exercises.length > 0 && <p>{exercises.join(', ')}</p>}
-      <p className="muted">
+      <p className="text-sm text-muted-foreground tabular-nums">
         {sets.length} {sets.length === 1 ? 'set' : 'sets'}
       </p>
     </>

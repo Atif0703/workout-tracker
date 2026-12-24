@@ -1,544 +1,202 @@
-:root {
-  color-scheme: light dark;
+@import 'tailwindcss';
 
-  --color-bg: #ffffff;
-  --color-surface: #f4f4f5;
-  --color-text: #18181b;
-  --color-muted: #62626b;
-  --color-border: #e4e4e7;
-  --color-accent: #1d4ed8;
-  --color-on-accent: #ffffff;
-  --color-success: #15803d;
-  --color-danger: #b91c1c;
-  --color-input-border: #85858f;
-  --color-chart: #1d4ed8;
-
-  --tap-target: 44px;
-  --nav-height: 56px;
-  --space: 16px;
-
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  line-height: 1.5;
-  background: var(--color-bg);
-  color: var(--color-text);
-  -webkit-text-size-adjust: 100%;
+/* Condensed, so that a weight like 142.25 is large even on a small phone. */
+@font-face {
+  font-family: 'Sofia Sans Condensed';
+  font-weight: 1 1000;
+  font-display: swap;
+  src: url('@fontsource-variable/sofia-sans-condensed/files/sofia-sans-condensed-latin-wght-normal.woff2')
+    format('woff2');
 }
 
-@media (prefers-color-scheme: dark) {
+:root {
+  color-scheme: dark;
+
+  /* Also in index.html. */
+  --background: #0d0d0f;
+  --card: #19191d;
+  --raised: #26262c;
+  --foreground: #f5f5f5;
+  --muted-foreground: #a0a0a8;
+  /* Lime: only the main action, confirmed sets, the active tab, the chart line and the
+     running timer. */
+  --primary: #c6f135;
+  --primary-foreground: #14180a;
+  /* Red as a fill, and as text, icons and borders. */
+  --destructive: #cb423d;
+  --danger: #ee827c;
+  /* Decorative lines, and the edges of controls. */
+  --border: #2e2e35;
+  --input: #787882;
+
+  --nav-height: 64px;
+  /* The rest timer and a save error of three lines, with the gaps around them. */
+  --dock-height: 188px;
+  --gutter: 12px;
+  /* Number, weight, reps, confirm, delete. */
+  --set-columns: 18px 1.75fr 1fr 52px 44px;
+}
+
+@media (min-width: 360px) {
   :root {
-    --color-bg: #121214;
-    --color-surface: #1c1c1f;
-    --color-text: #f4f4f5;
-    --color-muted: #a1a1aa;
-    --color-border: #303036;
-    --color-accent: #7aa2ff;
-    --color-on-accent: #121214;
-    --color-success: #4ade80;
-    --color-danger: #f87171;
-    --color-input-border: #6b6b75;
-    --color-chart: #5b8cff;
+    --gutter: 16px;
+    --set-columns: 22px 1.75fr 1fr 60px 44px;
   }
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
+@theme inline {
+  --color-*: initial;
+  --color-black: #000;
+  --color-white: #fff;
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-destructive: var(--destructive);
+  --color-danger: var(--danger);
+  --color-border: var(--border);
+  --color-input: var(--input);
+
+  --breakpoint-xs: 360px;
+
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Sofia Sans Condensed', var(--font-sans);
 }
 
-html {
-  /* Keeps a focused input clear of the nav bar and the dock. */
-  scroll-padding-bottom: calc(var(--nav-height) + 176px + env(safe-area-inset-bottom));
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    background: var(--background);
+    color: var(--foreground);
+    /* Keeps a focused input clear of the nav bar and the dock. */
+    scroll-padding-bottom: calc(
+      var(--nav-height) + var(--dock-height) + env(safe-area-inset-bottom)
+    );
+  }
+
+  button,
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--foreground);
+    outline-offset: 2px;
+  }
+
+  /* Only focused by the app, to say where the user is. */
+  h1:focus {
+    outline: none;
+  }
 }
 
-body {
-  margin: 0;
+@layer components {
+  .button {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Both fixed, so the page doesn't jump when the chart arrives. */
+  .chart-readout {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    height: 2.25rem;
+    padding-inline: 1rem;
+    color: var(--muted-foreground);
+  }
+
+  .chart-plot {
+    height: 220px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+
+  .chart-plot text {
+    fill: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .chart-plot .recharts-cartesian-grid line,
+  .chart-plot .recharts-cartesian-axis-line {
+    stroke: var(--border);
+  }
+
+  /* The ring in the card's colour keeps neighbouring points apart. */
+  .chart-dot {
+    fill: var(--primary);
+    stroke: var(--card);
+    stroke-width: 2px;
+  }
+
+  .chart-plot.dense .chart-dot {
+    stroke-width: 1px;
+  }
+
+  .chart-point:focus {
+    outline: none;
+  }
+
+  .chart-point:focus-visible .chart-dot {
+    stroke: var(--foreground);
+  }
 }
 
-main {
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: calc(var(--space) + env(safe-area-inset-top))
-    calc(var(--space) + env(safe-area-inset-right))
-    calc(var(--space) + var(--nav-height) + env(safe-area-inset-bottom))
-    calc(var(--space) + env(safe-area-inset-left));
+/* What every screen is built from. */
+@utility card {
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--card);
 }
 
-h1 {
-  margin: 0 0 var(--space);
-  font-size: 1.75rem;
-  line-height: 1.2;
+@utility heading {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 750;
+  line-height: 1.15;
 }
 
-button,
-input,
-select {
-  min-height: var(--tap-target);
-  font: inherit;
-}
-
-button,
-.button {
-  min-width: var(--tap-target);
-  padding: 0 12px;
-  border: 1px solid var(--color-input-border);
-  border-radius: 8px;
-  background: var(--color-surface);
-  color: var(--color-text);
-  cursor: pointer;
+/* A row of a card that is pressed as a whole. */
+@utility row-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0.5rem 1rem;
+  text-align: left;
+  overflow-wrap: anywhere;
   touch-action: manipulation;
+  outline-offset: -2px;
+
+  &:active {
+    background: var(--raised);
+  }
 }
 
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--tap-target);
-  text-decoration: none;
-}
-
-button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.primary {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  font-weight: 600;
-}
-
-.wide {
-  width: 100%;
-}
-
-input {
+@utility field {
   min-width: 0;
-  padding: 0 8px;
-  border: 1px solid var(--color-input-border);
-  border-radius: 8px;
-  background: var(--color-bg);
-  color: var(--color-text);
-}
-
-input[aria-invalid='true'] {
-  border: 2px solid var(--color-danger);
-}
-
-a {
-  color: var(--color-accent);
-}
-
-h2 {
-  margin: 0 0 8px;
-  font-size: 1.125rem;
-  line-height: 1.3;
-}
-
-ol,
-ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.muted {
-  color: var(--color-muted);
-}
-
-.nav-bar {
-  position: fixed;
-  inset: auto 0 0;
-  display: flex;
-  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
-  background: var(--color-surface);
-  border-top: 1px solid var(--color-border);
-}
-
-.nav-bar a {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--nav-height);
-  color: var(--color-muted);
-  font-size: 0.875rem;
-  text-decoration: none;
-}
-
-.nav-bar a[aria-current='page'] {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
-.summary {
-  margin-top: calc(var(--space) * 1.5);
-}
-
-.summary p {
-  margin: 0;
-}
-
-.workout {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space);
-}
-
-.workout h1 {
-  margin: 0;
-}
-
-.exercise {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-bottom: var(--space);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.exercise h2 {
-  margin: 0;
-}
-
-.exercise ol {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.set-row {
-  display: grid;
-  grid-template-columns: 1.75rem 1fr 1fr var(--tap-target) var(--tap-target);
-  gap: 8px;
-  align-items: center;
-}
-
-.set-row input {
-  width: 100%;
-  text-align: center;
-  font-size: 1.125rem;
-}
-
-.set-header {
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-  text-align: center;
-}
-
-.set-number {
-  color: var(--color-muted);
-  text-align: center;
-  font-weight: 600;
-}
-
-.set-row .confirm-set,
-.set-row .delete-set {
-  padding: 0;
-  font-size: 1.25rem;
-}
-
-.set-row .delete-set {
-  border-color: transparent;
-  background: transparent;
-  color: var(--color-muted);
-}
-
-.set-row.done input {
-  border-color: var(--color-success);
-}
-
-.set-row.done .confirm-set {
-  border-color: var(--color-success);
-  background: var(--color-success);
-  color: var(--color-on-accent);
-}
-
-/* Invalid stays visible on a done set too. */
-.set-row input[aria-invalid='true'] {
-  border-color: var(--color-danger);
-}
-
-.picker {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.exercise-search {
-  display: flex;
-  gap: 8px;
-}
-
-.exercise-search input {
-  flex: 1;
-}
-
-.exercise-search .new-exercise {
-  padding: 0;
-  font-size: 1.75rem;
-  line-height: 1;
-}
-
-.new-exercise-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.new-exercise-form label {
-  font-weight: 600;
-}
-
-.field-error {
-  margin: 0;
-  color: var(--color-danger);
-}
-
-.form-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.form-actions button {
-  flex: 1;
-}
-
-.exercise h2 a {
-  display: inline-flex;
-  align-items: center;
-  min-width: var(--tap-target);
-  min-height: var(--tap-target);
-}
-
-.picker li button {
-  width: 100%;
-  border-width: 0 0 1px;
-  border-radius: 0;
-  background: transparent;
-  text-align: left;
-}
-
-.exercises,
-.exercise-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space);
-}
-
-.exercises h1,
-.exercise-detail h1 {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.exercises li a {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: var(--tap-target);
-  padding: 0 12px;
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-text);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.tag {
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-}
-
-.back {
-  align-self: flex-start;
-}
-
-/* While loading or not found, there is no column gap under it. */
-main > .back {
-  margin-bottom: var(--space);
-}
-
-.progress p {
-  margin: 0 0 8px;
-}
-
-/* Both fixed, so the page doesn't jump when the chart arrives. */
-.chart-readout {
-  min-height: 1.5em;
-}
-
-.chart-plot {
-  height: 220px;
-  margin-bottom: 8px;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  user-select: none;
-}
-
-.chart-plot text {
-  fill: var(--color-muted);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.chart-plot .recharts-cartesian-grid line,
-.chart-plot .recharts-cartesian-axis-line {
-  stroke: var(--color-border);
-}
-
-/* The ring in the background colour keeps neighbouring points apart. */
-.chart-dot {
-  fill: var(--color-chart);
-  stroke: var(--color-bg);
-  stroke-width: 2px;
-}
-
-.chart-plot.dense .chart-dot {
-  stroke-width: 1px;
-}
-
-.chart-point:focus {
-  outline: none;
-}
-
-.chart-point:focus-visible .chart-dot {
-  stroke: var(--color-text);
-}
-
-.progress summary {
-  min-height: var(--tap-target);
-  line-height: var(--tap-target);
-  cursor: pointer;
-}
-
-.progress table {
-  width: 100%;
-  border-collapse: collapse;
-  font-variant-numeric: tabular-nums;
-}
-
-.progress th,
-.progress td {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
-}
-
-.progress th:last-child,
-.progress td:last-child {
-  text-align: right;
-}
-
-.sessions li {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.history,
-.settings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space);
-}
-
-.history h1,
-.settings h1,
-.history p,
-.settings p {
-  margin: 0;
-}
-
-.history li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.history li a {
-  flex: 1;
-  min-width: 0;
-  min-height: var(--tap-target);
-  padding: 8px 0;
-  color: var(--color-text);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.history li button {
-  border-color: transparent;
-  background: transparent;
-  color: var(--color-muted);
-  font-size: 1.25rem;
-}
-
-.settings fieldset {
-  display: flex;
-  gap: var(--space);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.settings legend {
-  padding: 0;
-  font-weight: 600;
-}
-
-.settings label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: var(--tap-target);
-  min-height: var(--tap-target);
-  cursor: pointer;
-}
-
-.settings input[type='radio'] {
-  width: 1.25rem;
-  height: 1.25rem;
-  min-height: 0;
-  margin: 0;
-  accent-color: var(--color-accent);
-}
-
-.dock {
-  position: sticky;
-  bottom: calc(var(--nav-height) + 1px + env(safe-area-inset-bottom));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.dock:empty {
-  display: none;
-}
-
-.rest-timer,
-.error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 8px 8px 12px;
-  border: 2px solid var(--color-accent);
-  border-radius: 8px;
-  background: var(--color-surface);
-}
-
-.error {
-  border-color: var(--color-danger);
-}
-
-.error p {
-  margin: 0;
-}
-
-.rest-timer-time {
-  font-size: 1.25rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  height: 3rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--input);
+  border-radius: 0.5rem;
+  background: var(--background);
+  font-size: 1rem;
+  text-overflow: ellipsis;
+
+  &::placeholder {
+    color: var(--muted-foreground);
+  }
+
+  &[aria-invalid='true'] {
+    border: 2px solid var(--danger);
+  }
 }

@@ -1,6 +1,9 @@
 import { useLiveQuery } from 'dexie-react-hooks'
+import { Play } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
+import { ScreenTitle } from '../components/ScreenTitle.tsx'
+import { Button } from '../components/ui/button.tsx'
 import { WorkoutSummary } from '../components/WorkoutSummary.tsx'
 import * as repo from '../db/repo.ts'
 
@@ -39,36 +42,44 @@ export function Today() {
   }
 
   return (
-    <>
-      <h1>Today</h1>
+    <div className="flex flex-col gap-4">
+      <ScreenTitle>Today</ScreenTitle>
       {data && (
         <>
           {data.active ? (
-            <Link className="button primary wide" to={`/workout/${data.active.id}`}>
-              Resume workout
-            </Link>
+            <Button asChild size="lg">
+              <Link to={`/workout/${data.active.id}`}>
+                <Play aria-hidden fill="currentColor" />
+                Resume workout
+              </Link>
+            </Button>
           ) : (
-            <button type="button" className="primary wide" onClick={() => void start()}>
+            <Button type="button" size="lg" onClick={() => void start()}>
+              <Play aria-hidden fill="currentColor" />
               Start workout
-            </button>
+            </Button>
           )}
-          {failed && <p role="alert">Couldn't start a workout. Please try again.</p>}
+          {failed && (
+            <p role="alert" className="text-danger">
+              Couldn't start a workout. Please try again.
+            </p>
+          )}
 
-          <section className="summary" aria-labelledby="last-workout">
-            <h2 id="last-workout">Last workout</h2>
+          <section className="card flex flex-col gap-1 p-4" aria-labelledby="last-workout">
+            <h2 id="last-workout" className="text-sm font-semibold text-muted-foreground">
+              Last workout
+            </h2>
             {data.last ? (
               <>
-                <p>
-                  <strong>{formatDate(data.last.date)}</strong>
-                </p>
+                <p className="heading">{formatDate(data.last.date)}</p>
                 <WorkoutSummary sets={data.last.sets} names={data.last.names} />
               </>
             ) : (
-              <p className="muted">No finished workouts yet.</p>
+              <p className="text-muted-foreground">No finished workouts yet.</p>
             )}
           </section>
         </>
       )}
-    </>
+    </div>
   )
 }

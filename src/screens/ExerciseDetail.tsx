@@ -2,6 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useParams } from 'react-router'
 import { BackButton } from '../components/BackButton.tsx'
 import { ProgressChart } from '../components/ProgressChart.tsx'
+import { ScreenTitle } from '../components/ScreenTitle.tsx'
+import { Button } from '../components/ui/button.tsx'
 import * as repo from '../db/repo.ts'
 import { dateLabels, formatSets } from '../lib/format.ts'
 import { progressSeries } from '../lib/stats.ts'
@@ -31,22 +33,22 @@ function ExerciseScreen({ id }: { id: number }) {
 
   if (data === undefined) {
     return (
-      <>
+      <div className="flex flex-col gap-4">
         {back}
-        <h1>Exercise</h1>
-      </>
+        <ScreenTitle>Exercise</ScreenTitle>
+      </div>
     )
   }
   if (data === null) {
     return (
-      <>
+      <div className="flex flex-col gap-4">
         {back}
-        <h1>Exercise</h1>
+        <ScreenTitle>Exercise</ScreenTitle>
         <p>Exercise not found.</p>
-        <Link className="button" to="/exercises">
-          Go to Exercises
-        </Link>
-      </>
+        <Button asChild variant="secondary" className="self-start">
+          <Link to="/exercises">Go to Exercises</Link>
+        </Button>
+      </div>
     )
   }
 
@@ -55,21 +57,28 @@ function ExerciseScreen({ id }: { id: number }) {
   const labels = dateLabels(sessions.map((session) => session.date))
 
   return (
-    <div className="exercise-detail">
+    <div className="flex flex-col gap-4">
       {back}
-      <h1>{exercise.name}</h1>
+      <ScreenTitle>{exercise.name}</ScreenTitle>
       <ProgressChart series={progressSeries(sessions)} unit={unit} />
 
       {recent.length > 0 && (
-        <section aria-labelledby="recent-sessions">
-          <h2 id="recent-sessions">Recent sessions</h2>
-          <ol className="sessions">
+        <section className="card" aria-labelledby="recent-sessions">
+          <h2 id="recent-sessions" className="heading px-4 pt-4 pb-1">
+            Recent sessions
+          </h2>
+          <ol className="divide-y">
             {recent.map((session, index) => (
-              <li key={session.workoutId}>
-                <strong>{labels[index]}</strong>
-                {formatSets(session.sets, unit).map((line, set) => (
-                  <div key={set}>{line}</div>
-                ))}
+              <li
+                key={session.workoutId}
+                className="flex items-baseline justify-between gap-4 px-4 py-3"
+              >
+                <span className="text-muted-foreground">{labels[index]}</span>
+                <div className="text-right font-display text-xl leading-snug font-bold tabular-nums">
+                  {formatSets(session.sets, unit).map((line, set) => (
+                    <div key={set}>{line}</div>
+                  ))}
+                </div>
               </li>
             ))}
           </ol>

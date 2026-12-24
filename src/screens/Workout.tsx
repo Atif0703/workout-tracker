@@ -1,10 +1,16 @@
 import { useLiveQuery } from 'dexie-react-hooks'
+import { ChevronRight, Plus } from 'lucide-react'
+import { AnimatePresence } from 'motion/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { BackButton } from '../components/BackButton.tsx'
 import { ExercisePicker } from '../components/ExercisePicker.tsx'
 import { RestTimer } from '../components/RestTimer.tsx'
+import { ScreenTitle } from '../components/ScreenTitle.tsx'
+import { SetItem } from '../components/SetItem.tsx'
 import { SetRow } from '../components/SetRow.tsx'
+import { Button } from '../components/ui/button.tsx'
+import { useConfirm } from '../components/useConfirm.ts'
 import { useGoBack } from '../components/useGoBack.ts'
 import * as repo from '../db/repo.ts'
 import { dateLabels } from '../lib/format.ts'
@@ -53,8 +59,13 @@ function WorkoutScreen({ id }: { id: number }) {
   // Set while this screen is deleting its own workout.
   const [leaving, setLeaving] = useState(false)
   const goBack = useGoBack('/history')
+  const confirm = useConfirm()
+  // Set at once, unlike state, so a double tap can't finish, or ask, twice.
+  const finishing = useRef(false)
   // This screen's set deletions, run one at a time.
-  const deletions = useRef(Promise.resolve())
+  const deletions = useRef<Promise<unknown>>(Promise.resolve())
+  // The sets waiting in it, so that a double tap doesn't ask again.
+  const deleting = useRef(new Set<number>())
   // True from confirming the last set's deletion, so that we leave only once.
   const deletingWorkout = useRef(false)
   const { key: visit } = useLocation()
@@ -73,16 +84,16 @@ function WorkoutScreen({ id }: { id: number }) {
   }, [loaded, visit])
 
   // The workout can be deleted just before we leave: don't call that "not found".
-  if (data === undefined || (data === null && leaving)) return <h1>Workout</h1>
+  if (data === undefined || (data === null && leaving)) return <ScreenTitle>Workout</ScreenTitle>
   if (data === null) {
     return (
-      <>
-        <h1>Workout</h1>
+      <div className="flex flex-col gap-4">
+        <ScreenTitle>Workout</ScreenTitle>
         <p>Workout not found.</p>
-        <Link className="button" to="/">
-          Go to Today
-        </Link>
-      </>
+        <Button asChild variant="secondary" className="self-start">
+          <Link to="/">Go to Today</Link>
+        </Button>
+      </div>
     )
   }
 
@@ -124,14 +135,25 @@ function WorkoutScreen({ id }: { id: number }) {
   }
 
   async function finish() {
+    if (finishing.current) return
+    finishing.current = true
     const worked = await attempt(['finish'], async () => {
       const current = await repo.getWorkoutSets(id)
       const warning = !current.some((set) => set.done)
-        ? 'No sets are confirmed, so this workout will be discarded. Finish anyway?'
+        ? {
+            title: 'Finish anyway?',
+            description: 'No sets are confirmed, so this workout will be discarded.',
+            confirmLabel: 'Discard workout',
+            destructive: true,
+          }
         : current.some((set) => !set.done)
-          ? 'Sets you have not confirmed will be removed. Finish workout?'
+          ? {
+              title: 'Finish workout?',
+              description: 'Sets you have not confirmed will be removed.',
+              confirmLabel: 'Finish',
+            }
           : null
-      if (warning && !window.confirm(warning)) return
+      if (warning && !(await confirm(warning))) return
 
       setLeaving(true)
       await repo.finishWorkout(id)
@@ -139,6 +161,7 @@ function WorkoutScreen({ id }: { id: number }) {
       navigate('/')
     })
     if (!worked) setLeaving(false)
+    finishing.current = false
   }
 
   const date = dateLabels([workout.startedAt])[0]
@@ -152,8 +175,13 @@ function WorkoutScreen({ id }: { id: number }) {
     const stored = isFinished ? await repo.getWorkoutSets(id) : []
     const removesWorkout = stored.length === 1 && stored[0].id === setId
     if (removesWorkout) {
-      const warning = `This is the last set, so the workout of ${date} will be deleted too. This can't be undone. Delete it?`
-      if (!window.confirm(warning)) return
+      const confirmed = await confirm({
+        title: `This is the last set, so the workout of ${date} will be deleted too.`,
+        description: "This can't be undone. Delete it?",
+        confirmLabel: 'Delete workout',
+        destructive: true,
+      })
+      if (!confirmed) return
       deletingWorkout.current = true
       setLeaving(true)
     }
@@ -169,10 +197,13 @@ function WorkoutScreen({ id }: { id: number }) {
   }
 
   function queueDelete(setId: number) {
+    if (deleting.current.has(setId)) return
+    deleting.current.add(setId)
     deletions.current = deletions.current
       .then(() => deleteSet(setId))
       // Reported, and caught so that later deletions still run.
       .catch(() => markUnsaved(deleteKeys(setId)))
+      .finally(() => deleting.current.delete(setId))
   }
 
   function beginRest() {
@@ -188,48 +219,69 @@ function WorkoutScreen({ id }: { id: number }) {
   }
 
   return (
-    <div className="workout">
+    <div className="flex flex-col gap-4">
       {isFinished && <BackButton fallback="/history" disabled={leaving} />}
-      <h1>{isFinished ? `Workout · ${date}` : 'Workout'}</h1>
+      <ScreenTitle>{isFinished ? `Workout · ${date}` : 'Workout'}</ScreenTitle>
 
       {groups.map(([exerciseId, exerciseSets]) => (
-        <section key={exerciseId} className="exercise" aria-labelledby={`exercise-${exerciseId}`}>
-          <h2 id={`exercise-${exerciseId}`}>
-            <Link to={`/exercises/${exerciseId}`} onClick={() => saveScroll(visit, window.scrollY)}>
+        <section
+          key={exerciseId}
+          className="card flex flex-col gap-1 px-1.5 pt-1.5 pb-2.5 xs:px-2.5"
+          aria-labelledby={`exercise-${exerciseId}`}
+        >
+          <h2 id={`exercise-${exerciseId}`} className="heading px-1.5">
+            <Link
+              className="inline-flex min-h-11 min-w-11 items-center gap-1 wrap-anywhere"
+              to={`/exercises/${exerciseId}`}
+              onClick={() => saveScroll(visit, window.scrollY)}
+            >
               {names.get(exerciseId)}
+              <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground" />
             </Link>
           </h2>
-          <div className="set-row set-header" aria-hidden="true">
+          <div
+            className="grid grid-cols-(--set-columns) gap-1 px-1 text-center text-xs font-medium text-muted-foreground xs:gap-1.5"
+            aria-hidden="true"
+          >
             <span>Set</span>
             <span>{unit}</span>
             <span>Reps</span>
           </div>
           <ol>
-            {exerciseSets.map((set, index) => (
-              <SetRow
-                // A new unit re-reads the stored weight, so the text matches its label.
-                key={`${set.id}-${unit}`}
-                set={set}
-                number={index + 1}
-                unit={unit}
-                onSave={(patch) =>
-                  attempt(setKeys(set.id, Object.keys(patch)), () => repo.updateSet(set.id, patch))
-                }
-                onConfirm={() => {
-                  if (!isFinished) beginRest()
-                }}
-                onDelete={() => queueDelete(set.id)}
-              />
-            ))}
+            <AnimatePresence initial={false}>
+              {exerciseSets.map((set, index) => (
+                <SetItem key={set.id}>
+                  <SetRow
+                    // A new unit re-reads the stored weight, so the text matches its label.
+                    key={unit}
+                    set={set}
+                    number={index + 1}
+                    unit={unit}
+                    onSave={(patch) =>
+                      attempt(setKeys(set.id, Object.keys(patch)), () =>
+                        repo.updateSet(set.id, patch),
+                      )
+                    }
+                    onConfirm={() => {
+                      if (!isFinished) beginRest()
+                    }}
+                    onDelete={() => queueDelete(set.id)}
+                  />
+                </SetItem>
+              ))}
+            </AnimatePresence>
           </ol>
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            className="mx-1"
             onClick={() =>
               void attempt([`add-set:${exerciseId}`], () => repo.addSet(id, exerciseId))
             }
           >
+            <Plus aria-hidden />
             Add set
-          </button>
+          </Button>
         </section>
       ))}
 
@@ -247,26 +299,33 @@ function WorkoutScreen({ id }: { id: number }) {
           onCancel={() => setPicking(false)}
         />
       ) : (
-        <button type="button" className="primary" onClick={() => setPicking(true)}>
+        <Button type="button" className="min-h-14 text-lg" onClick={() => setPicking(true)}>
+          <Plus aria-hidden strokeWidth={3} />
           Add exercise
-        </button>
+        </Button>
       )}
 
       {!isFinished && (
-        <button type="button" onClick={() => void finish()}>
+        <Button type="button" variant="secondary" onClick={() => void finish()}>
           Finish workout
-        </button>
+        </Button>
       )}
 
       {/* Last on the screen and sticky: it floats above the nav bar while scrolling,
-          and at the end of the page sits in its own space. */}
-      <div className="dock">
+          and at the end of the page sits in its own space. Its background sets it apart
+          from the buttons that pass behind it. */}
+      <div className="sticky bottom-[calc(var(--nav-height)+1px+env(safe-area-inset-bottom))] z-10 -mx-(--gutter) flex flex-col gap-2 bg-background px-(--gutter) py-2 empty:hidden">
         {unsaved.size > 0 && (
-          <div className="error">
+          <div className="flex items-center justify-between gap-2 rounded-xl border-2 border-danger bg-raised py-1.5 pr-2 pl-4">
             <p role="alert">Couldn't save your last change. Please try again.</p>
-            <button type="button" aria-label="Dismiss error" onClick={() => setUnsaved(new Set())}>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label="Dismiss error"
+              onClick={() => setUnsaved(new Set())}
+            >
               Dismiss
-            </button>
+            </Button>
           </div>
         )}
         <RestTimer
