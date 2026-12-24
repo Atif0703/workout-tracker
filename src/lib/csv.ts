@@ -7,7 +7,7 @@ interface CsvRow {
 }
 
 /** The device's local calendar day as YYYY-MM-DD. */
-function localDay(timestamp: number): string {
+export function localDay(timestamp: number): string {
   const date = new Date(timestamp)
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')

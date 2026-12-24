@@ -105,6 +105,13 @@ describe('dateAxis', () => {
     expect(axis.label(axis.ticks[0])).toBe(show(axis.ticks[0], true))
   })
 
+  it('uses one label when two would touch on the 228px axis of a 320px phone', () => {
+    // 15 hours apart: two labels with years fit a 375px phone, but not a narrower one.
+    const [first, last] = [day(2025, 11, 31, 16), day(2026, 0, 1, 7)]
+
+    expect(dateAxis([first, last]).ticks).toEqual([(first + last) / 2])
+  })
+
   it('shows the year when the sessions cross into another one', () => {
     const [first, last] = [day(2025, 11, 20), day(2026, 0, 10)]
     expect(dateAxis([first, last]).label(first)).toBe(show(first, true))

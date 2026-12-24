@@ -1,0 +1,22 @@
+import type { SetEntry } from '../types.ts'
+
+interface Props {
+  /** A workout's done sets, in workout order. */
+  sets: SetEntry[]
+  /** Exercise names by id. */
+  names: Map<number, string>
+}
+
+/** What was trained: the exercises and the number of sets. */
+export function WorkoutSummary({ sets, names }: Props) {
+  const exercises = [...new Set(sets.map((set) => names.get(set.exerciseId)))]
+
+  return (
+    <>
+      <p>{exercises.join(', ')}</p>
+      <p className="muted">
+        {sets.length} {sets.length === 1 ? 'set' : 'sets'}
+      </p>
+    </>
+  )
+}

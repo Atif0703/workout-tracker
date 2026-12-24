@@ -177,3 +177,45 @@ describe('Back on an exercise page', () => {
     expect(await heading('Exercises')).toBeInTheDocument()
   })
 })
+
+describe('the scroll position of a workout', () => {
+  beforeEach(() => {
+    // jsdom does not scroll.
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'scrollY')
+  })
+
+  const scrolledTo = (y: number) =>
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: y })
+
+  it('is restored, once the sets are back, after visiting an exercise', async () => {
+    const id = await squatWorkout()
+    const user = renderAt(`/workout/${id}`)
+    const link = await screen.findByRole('link', { name: 'Squat' })
+    scrolledTo(640)
+    await user.click(link)
+    await heading('Squat')
+    scrolledTo(0)
+    let setsShown = false
+    vi.mocked(window.scrollTo).mockImplementation(() => {
+      setsShown = screen.queryByRole('button', { name: 'Add set' }) !== null
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await findButton('Add exercise')
+
+    expect(window.scrollTo).toHaveBeenCalledExactlyOnceWith(0, 640)
+    expect(setsShown).toBe(true)
+  })
+
+  it('is left alone on a fresh visit', async () => {
+    const id = await squatWorkout()
+
+    renderAt(`/workout/${id}`)
+    await findButton('Add exercise')
+
+    expect(window.scrollTo).not.toHaveBeenCalled()
+  })
+})

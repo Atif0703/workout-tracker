@@ -551,3 +551,62 @@ describe('exportRows', () => {
     ])
   })
 })
+
+describe('deleting the last set', () => {
+  it('deletes a finished workout with it', async () => {
+    const workoutId = await finishedWorkout(1000, await exerciseId('Squat'), [[100, 5]])
+    const [set] = await repo.getWorkoutSets(workoutId)
+
+    await repo.deleteSet(set.id)
+
+    expect(await repo.getWorkout(workoutId)).toBeUndefined()
+  })
+
+  it('keeps a finished workout that has other sets', async () => {
+    const squat = await exerciseId('Squat')
+    const workoutId = await finishedWorkout(1000, squat, [
+      [100, 5],
+      [105, 3],
+    ])
+    const [set] = await repo.getWorkoutSets(workoutId)
+
+    await repo.deleteSet(set.id)
+
+    expect(await repo.getWorkout(workoutId)).toMatchObject({ startedAt: 1000 })
+  })
+
+  it('keeps an active workout', async () => {
+    const workoutId = await repo.startWorkout()
+    const set = await repo.addSet(workoutId, await exerciseId('Squat'))
+
+    await repo.deleteSet(set)
+
+    expect(await repo.getWorkout(workoutId)).toBeDefined()
+  })
+})
+
+describe('listHistory', () => {
+  it('lists finished workouts newest first, each with its done sets in order', async () => {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    const older = await startWorkoutAt(1000)
+    await logSet(older, squat, 100, 5)
+    await logSet(older, bench, 60, 8)
+    await logSet(older, squat, 105, 3)
+    await repo.finishWorkout(older)
+    await repo.addSet(older, squat) // not done
+    const newer = await finishedWorkout(2000, bench, [[70, 5]])
+    const active = await startWorkoutAt(3000)
+    await logSet(active, squat, 120, 1)
+
+    const history = await repo.listHistory()
+
+    expect(history.map(({ workout }) => workout.id)).toEqual([newer, older])
+    expect(history[1].sets.map((set) => set.weightKg)).toEqual([100, 60, 105])
+  })
+
+  it('is empty without finished workouts', async () => {
+    await repo.startWorkout()
+    expect(await repo.listHistory()).toEqual([])
+  })
+})

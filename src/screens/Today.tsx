@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
+import { WorkoutSummary } from '../components/WorkoutSummary.tsx'
 import * as repo from '../db/repo.ts'
 
 async function loadToday() {
@@ -13,14 +14,7 @@ async function loadToday() {
 
   const sets = (await repo.getWorkoutSets(last.id)).filter((set) => set.done)
   const names = new Map(exercises.map((exercise) => [exercise.id, exercise.name]))
-  return {
-    active,
-    last: {
-      date: last.startedAt,
-      exercises: [...new Set(sets.map((set) => names.get(set.exerciseId)))],
-      setCount: sets.length,
-    },
-  }
+  return { active, last: { date: last.startedAt, sets, names } }
 }
 
 const formatDate = (time: number) =>
@@ -67,10 +61,7 @@ export function Today() {
                 <p>
                   <strong>{formatDate(data.last.date)}</strong>
                 </p>
-                <p>{data.last.exercises.join(', ')}</p>
-                <p className="muted">
-                  {data.last.setCount} {data.last.setCount === 1 ? 'set' : 'sets'}
-                </p>
+                <WorkoutSummary sets={data.last.sets} names={data.last.names} />
               </>
             ) : (
               <p className="muted">No finished workouts yet.</p>

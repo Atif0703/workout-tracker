@@ -1,6 +1,7 @@
 const DAY = 24 * 60 * 60 * 1000
-// Sizes on a 375px phone, in pixels: the time axis, and a date label on it.
+// Sizes in pixels: the time axis on a 375px phone and on a 320px one, and a date label.
 const AXIS_WIDTH = 280
+const NARROW_AXIS_WIDTH = 228
 const LABEL_WIDTH = 48
 const LABEL_WIDTH_WITH_YEAR = 76
 const LABEL_GAP = 8
@@ -66,7 +67,9 @@ export function dateAxis(dates: number[]): {
 
   let ticks = [first, middle, last]
   if (short) {
-    const roomForTwo = label(first) !== label(last) && pixels(last - first) >= labelWidth + LABEL_GAP
+    // Judged on the narrower axis, so that two labels never touch on a small phone.
+    const apart = pixels(last - first) * (NARROW_AXIS_WIDTH / AXIS_WIDTH)
+    const roomForTwo = label(first) !== label(last) && apart >= labelWidth + LABEL_GAP
     ticks = roomForTwo ? [first, last] : [middle]
   }
   return { domain, ticks, label, anchor }

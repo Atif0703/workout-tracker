@@ -132,10 +132,21 @@ export async function updateSet(
   await db.sets.update(id, patch)
 }
 
+/** A finished workout left without any set is deleted too. */
 export function deleteSet(id: number): Promise<void> {
-  return db.transaction('rw', db.sets, async () => {
+  return db.transaction('rw', db.workouts, db.sets, async () => {
     const set = await db.sets.get(id)
-    if (set) await removeSets(set.workoutId, (other) => other.id === id)
+    if (!set) return
+
+    await removeSets(set.workoutId, (other) => other.id === id)
+    const workout = await getWorkout(set.workoutId)
+    if (
+      workout &&
+      isFinished(workout) &&
+      (await db.sets.where('workoutId').equals(workout.id).count()) === 0
+    ) {
+      await db.workouts.delete(workout.id)
+    }
   })
 }
 
@@ -197,16 +208,31 @@ export async function setUnit(unit: Unit): Promise<void> {
   await db.settings.put({ key: 'unit', value: unit })
 }
 
+/** Finished workouts, newest start first, each with its done sets in workout order. */
+export function listHistory(): Promise<{ workout: Workout; sets: SetEntry[] }[]> {
+  return db.transaction('r', db.workouts, db.sets, async () => {
+    const history = (await listFinishedWorkouts()).map((workout) => ({
+      workout,
+      sets: [] as SetEntry[],
+    }))
+    const setsOf = new Map(history.map(({ workout, sets }) => [workout.id, sets]))
+    const done = await db.sets
+      .where('workoutId')
+      .anyOf([...setsOf.keys()])
+      .filter((set) => set.done)
+      .sortBy('order')
+    for (const set of done) setsOf.get(set.workoutId)!.push(set)
+    return history
+  })
+}
+
 /** Done sets of finished workouts, oldest workout first, numbered per exercise. */
 export async function exportRows(): Promise<Parameters<typeof toCsv>[0]> {
   const names = new Map((await db.exercises.toArray()).map(({ id, name }) => [id, name]))
-  const workouts = (await listFinishedWorkouts()).reverse()
-
   const rows: Parameters<typeof toCsv>[0] = []
-  for (const workout of workouts) {
+  for (const { workout, sets } of (await listHistory()).reverse()) {
     const counts = new Map<number, number>()
-    for (const set of await getWorkoutSets(workout.id)) {
-      if (!set.done) continue
+    for (const set of sets) {
       const number = (counts.get(set.exerciseId) ?? 0) + 1
       counts.set(set.exerciseId, number)
       rows.push({

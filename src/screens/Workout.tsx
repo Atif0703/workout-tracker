@@ -1,12 +1,16 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { BackButton } from '../components/BackButton.tsx'
 import { ExercisePicker } from '../components/ExercisePicker.tsx'
 import { RestTimer } from '../components/RestTimer.tsx'
 import { SetRow } from '../components/SetRow.tsx'
+import { useGoBack } from '../components/useGoBack.ts'
 import * as repo from '../db/repo.ts'
+import { dateLabels } from '../lib/format.ts'
 import { normalizeName } from '../lib/names.ts'
 import { clearRest, getRestStart, startRest } from '../lib/restTimers.ts'
+import { saveScroll, takeScroll } from '../lib/scrollPositions.ts'
 import type { SetEntry } from '../types.ts'
 
 const REST_SECONDS = 90
@@ -46,14 +50,26 @@ function WorkoutScreen({ id }: { id: number }) {
   const data = useLiveQuery(() => loadWorkout(id), [id])
   const navigate = useNavigate()
   const [picking, setPicking] = useState(false)
-  const [finishing, setFinishing] = useState(false)
+  // Set while this screen is deleting its own workout.
+  const [leaving, setLeaving] = useState(false)
+  const goBack = useGoBack('/history')
+  const { key: visit } = useLocation()
   const created = useRef<{ name: string; id: number } | null>(null)
   const [restStartedAt, setRestStartedAt] = useState(() => getRestStart(id))
   // What has failed to save and not been saved since.
   const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set())
 
-  // Finishing can delete the workout just before we leave: don't call that "not found".
-  if (data === undefined || (data === null && finishing)) return <h1>Workout</h1>
+  // Back from an exercise's page, returns to where the screen was scrolled, once the
+  // sets are there to scroll to.
+  const loaded = Boolean(data)
+  useLayoutEffect(() => {
+    const top = loaded ? takeScroll(visit) : undefined
+    // The top needs no scrolling to.
+    if (top) window.scrollTo(0, top)
+  }, [loaded, visit])
+
+  // The workout can be deleted just before we leave: don't call that "not found".
+  if (data === undefined || (data === null && leaving)) return <h1>Workout</h1>
   if (data === null) {
     return (
       <>
@@ -110,12 +126,29 @@ function WorkoutScreen({ id }: { id: number }) {
           : null
       if (warning && !window.confirm(warning)) return
 
-      setFinishing(true)
+      setLeaving(true)
       await repo.finishWorkout(id)
       clearRest(id)
       navigate('/')
     })
-    if (!worked) setFinishing(false)
+    if (!worked) setLeaving(false)
+  }
+
+  const date = dateLabels([workout.startedAt])[0]
+
+  async function deleteSet(setId: number) {
+    // A finished workout goes with its last set.
+    const removesWorkout = isFinished && sets.length === 1
+    const warning = `This is the last set, so the workout of ${date} will be deleted too. This can't be undone. Delete it?`
+    if (removesWorkout && !window.confirm(warning)) return
+    if (removesWorkout) setLeaving(true)
+
+    // Deleting the set also settles anything of it that had failed to save.
+    const deleted = await attempt(setKeys(setId, ['delete', 'weightKg', 'reps', 'done']), () =>
+      repo.deleteSet(setId),
+    )
+    if (!deleted) setLeaving(false)
+    else if (removesWorkout) goBack()
   }
 
   function beginRest() {
@@ -132,12 +165,15 @@ function WorkoutScreen({ id }: { id: number }) {
 
   return (
     <div className="workout">
-      <h1>Workout</h1>
+      {isFinished && <BackButton fallback="/history" />}
+      <h1>{isFinished ? `Workout · ${date}` : 'Workout'}</h1>
 
       {groups.map(([exerciseId, exerciseSets]) => (
         <section key={exerciseId} className="exercise" aria-labelledby={`exercise-${exerciseId}`}>
           <h2 id={`exercise-${exerciseId}`}>
-            <Link to={`/exercises/${exerciseId}`}>{names.get(exerciseId)}</Link>
+            <Link to={`/exercises/${exerciseId}`} onClick={() => saveScroll(visit, window.scrollY)}>
+              {names.get(exerciseId)}
+            </Link>
           </h2>
           <div className="set-row set-header" aria-hidden="true">
             <span>Set</span>
@@ -158,12 +194,7 @@ function WorkoutScreen({ id }: { id: number }) {
                 onConfirm={() => {
                   if (!isFinished) beginRest()
                 }}
-                onDelete={() =>
-                  // Deleting the set also settles anything of it that had failed to save.
-                  void attempt(setKeys(set.id, ['delete', 'weightKg', 'reps', 'done']), () =>
-                    repo.deleteSet(set.id),
-                  )
-                }
+                onDelete={() => void deleteSet(set.id)}
               />
             ))}
           </ol>
