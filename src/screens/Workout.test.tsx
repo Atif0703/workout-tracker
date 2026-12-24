@@ -1118,6 +1118,86 @@ describe('finishing with a change that was not saved', () => {
   })
 })
 
+describe('after the workout could not be finished', () => {
+  const alert = () => screen.getByRole('alert')
+
+  /** A failed edit, then a failed attempt to finish. Returns how to end the failures. */
+  async function failToFinish() {
+    const id = await squatSets([100, 5, true])
+    renderWorkout(id)
+    await findReps()
+    const fail = () => {
+      throw new Error('disk full')
+    }
+    db.sets.hook('updating', fail)
+    change(reps(), '8')
+    await screen.findByRole('alert')
+    fireEvent.click(button('Finish workout'))
+    await waitFor(() => expect(alert()).toHaveTextContent('Workout not finished'))
+    return () => db.sets.hook('updating').unsubscribe(fail)
+  }
+
+  it('says nothing about finishing in a later error, once dismissed', async () => {
+    const recover = await failToFinish()
+
+    fireEvent.click(button('Dismiss error'))
+    change(reps(), '9')
+
+    await screen.findByRole('alert')
+    recover()
+    expect(alert()).toHaveTextContent(/^Couldn't save your last change/)
+  })
+
+  it('says nothing about finishing in a later error, once everything was saved', async () => {
+    const recover = await failToFinish()
+    recover()
+    change(reps(), '9')
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+
+    failNextSetUpdate()
+    change(reps(), '10')
+
+    await screen.findByRole('alert')
+    expect(alert()).toHaveTextContent(/^Couldn't save your last change/)
+  })
+})
+
+describe('a deletion that failed', () => {
+  async function failToDelete() {
+    const id = await squatSets([100, 5, false], [105, 5, true])
+    vi.spyOn(repo, 'deleteSet').mockRejectedValueOnce(new Error('full'))
+    renderWorkout(id)
+    fireEvent.click(await findButton('Delete set 1'))
+    await screen.findByRole('alert')
+    return id
+  }
+
+  it('is forgotten once the set is confirmed', async () => {
+    const id = await failToDelete()
+
+    fireEvent.click(button('Confirm set 1'))
+    await findButton('Undo set 1')
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    fireEvent.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedWeights(id)).toEqual([100, 105])
+  })
+
+  it('is forgotten even if that change fails too, and is tried again', async () => {
+    const id = await failToDelete()
+    failNextSetUpdate()
+    fireEvent.click(button('Confirm set 1'))
+    // Read after the write has failed.
+    await act(() => storedSets(id))
+
+    fireEvent.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 100, done: true }, { weightKg: 105 }])
+  })
+})
+
 describe('finishing while a set is being deleted', () => {
   it('waits, so that a deletion that fails is tried again', async () => {
     const id = await squatSets([100, 5, true], [105, 5, true])

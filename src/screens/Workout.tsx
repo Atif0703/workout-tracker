@@ -103,6 +103,8 @@ function WorkoutScreen({ id }: { id: number }) {
   const failedWrites = useRef(new Map<string, () => Promise<unknown>>())
   const writesInFlight = useRef(new Set<Promise<unknown>>())
   const [finishFailed, setFinishFailed] = useState(false)
+  // Once all is saved or dismissed, a later error has nothing to do with finishing.
+  if (finishFailed && unsaved.size === 0) setFinishFailed(false)
 
   // Back from an exercise's page, returns to where the screen was scrolled, once the
   // sets are there to scroll to.
@@ -164,8 +166,13 @@ function WorkoutScreen({ id }: { id: number }) {
 
   const setKeys = (setId: number, fields: string[]) => fields.map((field) => `${setId}:${field}`)
 
-  const saveSet = (setId: number, patch: SetPatch) =>
-    attempt(
+  function saveSet(setId: number, patch: SetPatch) {
+    // Whoever changes a set after failing to delete it wants to keep it.
+    const [deletion] = setKeys(setId, ['delete'])
+    failedWrites.current.delete(deletion)
+    setUnsaved((current) => new Set([...current].filter((key) => key !== deletion)))
+
+    return attempt(
       setKeys(setId, Object.keys(patch)),
       () => repo.updateSet(setId, patch),
       Object.fromEntries(
@@ -175,6 +182,7 @@ function WorkoutScreen({ id }: { id: number }) {
         ]),
       ),
     )
+  }
 
   /** Repeats the writes that failed. Resolves to whether everything is saved. */
   async function saveEverything() {
