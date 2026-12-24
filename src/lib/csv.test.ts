@@ -23,6 +23,11 @@ describe('toCsv', () => {
     )
   })
 
+  // In UTC the next test could not tell local dates from UTC ones; vite.config.ts sets the zone.
+  it('runs outside UTC', () => {
+    expect(new Date(2026, 2, 9).getTimezoneOffset()).not.toBe(0)
+  })
+
   it.each([
     ['just after midnight', new Date(2026, 2, 9, 0, 30)],
     ['just before midnight', new Date(2026, 2, 9, 23, 30)],

@@ -1,0 +1,454 @@
+import { liveQuery } from 'dexie'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SetEntry } from '../types.ts'
+import { db } from './db.ts'
+import * as repo from './repo.ts'
+
+beforeEach(async () => {
+  await db.delete()
+  await db.open()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+async function exerciseId(name: string) {
+  const found = (await repo.listExercises()).find((exercise) => exercise.name === name)
+  if (!found) throw new Error(`No exercise named ${name}`)
+  return found.id
+}
+
+function startWorkoutAt(time: number) {
+  vi.spyOn(Date, 'now').mockReturnValue(time)
+  return repo.startWorkout()
+}
+
+async function logSet(workoutId: number, exercise: number, weightKg: number, reps: number, done = true) {
+  const id = await repo.addSet(workoutId, exercise)
+  await repo.updateSet(id, { weightKg, reps, done })
+  return id
+}
+
+/** A finished workout started at `time`, with one done set per [weightKg, reps]. */
+async function finishedWorkout(time: number, exercise: number, sets: [number, number][]) {
+  const workoutId = await startWorkoutAt(time)
+  for (const [weightKg, reps] of sets) await logSet(workoutId, exercise, weightKg, reps)
+  await repo.finishWorkout(workoutId)
+  return workoutId
+}
+
+function values(sets: SetEntry[]) {
+  return sets.map(({ exerciseId, weightKg, reps, done }) => ({ exerciseId, weightKg, reps, done }))
+}
+
+describe('built-in exercises', () => {
+  it('seeds about 30 lifts, including the main ones, none marked custom', async () => {
+    const exercises = await repo.listExercises()
+    const names = exercises.map((exercise) => exercise.name)
+
+    expect(exercises.length).toBeGreaterThanOrEqual(25)
+    expect(exercises.length).toBeLessThanOrEqual(35)
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'Bench Press',
+        'Squat',
+        'Deadlift',
+        'Overhead Press',
+        'Barbell Row',
+        'Pull-up',
+      ]),
+    )
+    expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(names.length)
+    expect(exercises.every((exercise) => exercise.custom === false)).toBe(true)
+  })
+
+  it('does not seed again when the database is reopened', async () => {
+    const before = await repo.listExercises()
+
+    db.close()
+    await db.open()
+
+    expect(await repo.listExercises()).toEqual(before)
+  })
+})
+
+describe('exercises', () => {
+  it('lists alphabetically, ignoring case', async () => {
+    await repo.addExercise('zercher squat')
+    await repo.addExercise('ab wheel')
+
+    const names = (await repo.listExercises()).map((exercise) => exercise.name)
+
+    expect(names[0]).toBe('ab wheel')
+    expect(names.at(-1)).toBe('zercher squat')
+  })
+
+  it('adds a custom exercise with the name trimmed', async () => {
+    const id = await repo.addExercise('  Sled Push  ')
+
+    expect(await repo.getExercise(id)).toEqual({ id, name: 'Sled Push', custom: true })
+  })
+
+  it('returns undefined for an unknown exercise', async () => {
+    expect(await repo.getExercise(9999)).toBeUndefined()
+  })
+
+  it.each(['', '   '])('rejects the blank name %j', async (name) => {
+    await expect(repo.addExercise(name)).rejects.toThrow(new Error('Enter a name'))
+  })
+
+  it('rejects a name that differs only in case and spacing', async () => {
+    const before = await repo.listExercises()
+
+    await expect(repo.addExercise('  bench PRESS ')).rejects.toThrow(
+      new Error('That exercise already exists'),
+    )
+    expect(await repo.listExercises()).toEqual(before)
+  })
+})
+
+describe('workouts', () => {
+  it('starts an unfinished workout', async () => {
+    const id = await startWorkoutAt(1000)
+
+    expect(await repo.getActiveWorkout()).toEqual({ id, startedAt: 1000, finishedAt: null })
+    expect(await repo.getWorkout(id)).toEqual({ id, startedAt: 1000, finishedAt: null })
+  })
+
+  it('has no active workout to begin with', async () => {
+    expect(await repo.getActiveWorkout()).toBeUndefined()
+  })
+
+  it('returns the active workout when one exists', async () => {
+    const first = await repo.startWorkout()
+
+    expect(await repo.startWorkout()).toBe(first)
+  })
+
+  it('creates one workout for two simultaneous starts', async () => {
+    const [first, second] = await Promise.all([repo.startWorkout(), repo.startWorkout()])
+
+    expect(second).toBe(first)
+    expect(await db.workouts.count()).toBe(1)
+  })
+
+  it('finishes by removing sets that are not done', async () => {
+    const squat = await exerciseId('Squat')
+    const id = await startWorkoutAt(1000)
+    const done = await logSet(id, squat, 100, 5)
+    await logSet(id, squat, 100, 5, false)
+    vi.spyOn(Date, 'now').mockReturnValue(2000)
+
+    await repo.finishWorkout(id)
+
+    expect((await repo.getWorkoutSets(id)).map((set) => set.id)).toEqual([done])
+    expect(await repo.getWorkout(id)).toEqual({ id, startedAt: 1000, finishedAt: 2000 })
+    expect(await repo.getActiveWorkout()).toBeUndefined()
+  })
+
+  it('deletes a workout finished with no done sets', async () => {
+    const id = await repo.startWorkout()
+    await repo.addExerciseToWorkout(id, await exerciseId('Squat'))
+
+    await repo.finishWorkout(id)
+
+    expect(await repo.getWorkout(id)).toBeUndefined()
+    expect(await db.sets.count()).toBe(0)
+  })
+
+  it('changes nothing when the workout is already finished', async () => {
+    const squat = await exerciseId('Squat')
+    const id = await finishedWorkout(1000, squat, [[100, 5]])
+    await repo.addSet(id, squat)
+    const workout = await repo.getWorkout(id)
+    const sets = await repo.getWorkoutSets(id)
+    vi.spyOn(Date, 'now').mockReturnValue(5000)
+
+    await repo.finishWorkout(id)
+
+    expect(await repo.getWorkout(id)).toEqual(workout)
+    expect(await repo.getWorkoutSets(id)).toEqual(sets)
+  })
+
+  it('deletes a workout along with its sets only', async () => {
+    const squat = await exerciseId('Squat')
+    const kept = await finishedWorkout(1000, squat, [[100, 5]])
+    const removed = await finishedWorkout(2000, squat, [[110, 5]])
+
+    await repo.deleteWorkout(removed)
+
+    expect(await repo.getWorkout(removed)).toBeUndefined()
+    expect(await repo.getWorkoutSets(removed)).toEqual([])
+    expect(await repo.getWorkoutSets(kept)).toHaveLength(1)
+  })
+
+  it('lists finished workouts, newest start first', async () => {
+    const squat = await exerciseId('Squat')
+    const newer = await finishedWorkout(2000, squat, [[100, 5]])
+    const older = await finishedWorkout(1000, squat, [[100, 5]])
+    await startWorkoutAt(3000)
+
+    expect((await repo.listFinishedWorkouts()).map((workout) => workout.id)).toEqual([newer, older])
+  })
+
+  it('notifies a live query when the active workout changes', async () => {
+    const seen: (number | undefined)[] = []
+    const subscription = liveQuery(() => repo.getActiveWorkout()).subscribe((workout) =>
+      seen.push(workout?.id),
+    )
+    await vi.waitFor(() => expect(seen).toEqual([undefined]))
+
+    const id = await repo.startWorkout()
+
+    await vi.waitFor(() => expect(seen).toEqual([undefined, id]))
+    subscription.unsubscribe()
+  })
+})
+
+describe('sets', () => {
+  it('adds a blank set when there is nothing to copy', async () => {
+    const squat = await exerciseId('Squat')
+    const workoutId = await repo.startWorkout()
+
+    const id = await repo.addSet(workoutId, squat)
+
+    expect(await repo.getWorkoutSets(workoutId)).toEqual([
+      { id, workoutId, exerciseId: squat, weightKg: 0, reps: 0, order: expect.any(Number), done: false },
+    ])
+  })
+
+  it('copies the previous set of the same exercise as not done', async () => {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    const workoutId = await repo.startWorkout()
+    await logSet(workoutId, squat, 100, 5)
+    await logSet(workoutId, squat, 105, 3)
+    await logSet(workoutId, bench, 60, 8)
+
+    const id = await repo.addSet(workoutId, squat)
+
+    const added = (await repo.getWorkoutSets(workoutId)).at(-1)
+    expect(added).toMatchObject({ id, exerciseId: squat, weightKg: 105, reps: 3, done: false })
+  })
+
+  it('does not copy a set from another workout', async () => {
+    const squat = await exerciseId('Squat')
+    await finishedWorkout(1000, squat, [[100, 5]])
+    const workoutId = await startWorkoutAt(2000)
+
+    await repo.addSet(workoutId, squat)
+
+    expect(values(await repo.getWorkoutSets(workoutId))).toEqual([
+      { exerciseId: squat, weightKg: 0, reps: 0, done: false },
+    ])
+  })
+
+  it('orders sets by creation across the whole workout', async () => {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    const workoutId = await repo.startWorkout()
+    const created = [
+      await repo.addSet(workoutId, squat),
+      await repo.addSet(workoutId, bench),
+      await repo.addSet(workoutId, squat),
+    ]
+
+    const sets = await repo.getWorkoutSets(workoutId)
+
+    expect(sets.map((set) => set.id)).toEqual(created)
+    expect(sets[0].order).toBeLessThan(sets[1].order)
+    expect(sets[1].order).toBeLessThan(sets[2].order)
+  })
+
+  it('gives simultaneously added sets different order values', async () => {
+    const squat = await exerciseId('Squat')
+    const workoutId = await repo.startWorkout()
+
+    await Promise.all([repo.addSet(workoutId, squat), repo.addSet(workoutId, squat)])
+
+    const [first, second] = await repo.getWorkoutSets(workoutId)
+    expect(second.order).toBeGreaterThan(first.order)
+  })
+
+  it('updates only the patched fields', async () => {
+    const squat = await exerciseId('Squat')
+    const workoutId = await repo.startWorkout()
+    const id = await logSet(workoutId, squat, 100, 5, false)
+
+    await repo.updateSet(id, { done: true })
+
+    expect((await repo.getWorkoutSets(workoutId))[0]).toMatchObject({
+      weightKg: 100,
+      reps: 5,
+      done: true,
+    })
+  })
+
+  it('deletes one set', async () => {
+    const squat = await exerciseId('Squat')
+    const workoutId = await repo.startWorkout()
+    const first = await repo.addSet(workoutId, squat)
+    const second = await repo.addSet(workoutId, squat)
+
+    await repo.deleteSet(first)
+
+    expect((await repo.getWorkoutSets(workoutId)).map((set) => set.id)).toEqual([second])
+  })
+})
+
+describe('adding an exercise to a workout', () => {
+  it('adds one blank set when there is no history', async () => {
+    const squat = await exerciseId('Squat')
+    const workoutId = await repo.startWorkout()
+
+    await repo.addExerciseToWorkout(workoutId, squat)
+
+    expect(values(await repo.getWorkoutSets(workoutId))).toEqual([
+      { exerciseId: squat, weightKg: 0, reps: 0, done: false },
+    ])
+  })
+
+  it('copies weight and reps from the newest session, not done', async () => {
+    const squat = await exerciseId('Squat')
+    await finishedWorkout(2000, squat, [
+      [100, 5],
+      [105, 3],
+    ])
+    await finishedWorkout(1000, squat, [[80, 10]])
+    const workoutId = await startWorkoutAt(3000)
+
+    await repo.addExerciseToWorkout(workoutId, squat)
+
+    expect(values(await repo.getWorkoutSets(workoutId))).toEqual([
+      { exerciseId: squat, weightKg: 100, reps: 5, done: false },
+      { exerciseId: squat, weightKg: 105, reps: 3, done: false },
+    ])
+  })
+
+  it('does nothing when the exercise is already there', async () => {
+    const squat = await exerciseId('Squat')
+    const workoutId = await repo.startWorkout()
+    await repo.addExerciseToWorkout(workoutId, squat)
+    const sets = await repo.getWorkoutSets(workoutId)
+
+    await repo.addExerciseToWorkout(workoutId, squat)
+
+    expect(await repo.getWorkoutSets(workoutId)).toEqual(sets)
+  })
+
+  it('adds it once for two simultaneous calls', async () => {
+    const squat = await exerciseId('Squat')
+    const workoutId = await repo.startWorkout()
+
+    await Promise.all([
+      repo.addExerciseToWorkout(workoutId, squat),
+      repo.addExerciseToWorkout(workoutId, squat),
+    ])
+
+    expect(await repo.getWorkoutSets(workoutId)).toHaveLength(1)
+  })
+
+  it('places exercises in the order they were added', async () => {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    await finishedWorkout(1000, squat, [
+      [100, 5],
+      [105, 3],
+    ])
+    const workoutId = await startWorkoutAt(2000)
+
+    await repo.addExerciseToWorkout(workoutId, bench)
+    await repo.addExerciseToWorkout(workoutId, squat)
+
+    const sets = await repo.getWorkoutSets(workoutId)
+    expect(sets.map((set) => set.exerciseId)).toEqual([bench, squat, squat])
+    expect(new Set(sets.map((set) => set.order)).size).toBe(3)
+  })
+})
+
+describe('getSessions', () => {
+  it('returns finished workouts newest first, dated by start, with sets in order', async () => {
+    const squat = await exerciseId('Squat')
+    const newer = await finishedWorkout(2000, squat, [
+      [100, 5],
+      [105, 3],
+    ])
+    const older = await finishedWorkout(1000, squat, [[80, 10]])
+
+    const sessions = await repo.getSessions(squat)
+
+    expect(sessions.map(({ workoutId, date }) => ({ workoutId, date }))).toEqual([
+      { workoutId: newer, date: 2000 },
+      { workoutId: older, date: 1000 },
+    ])
+    expect(sessions[0].sets.map((set) => set.weightKg)).toEqual([100, 105])
+  })
+
+  it('leaves out the active workout, sets not done and other exercises', async () => {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    const finished = await finishedWorkout(1000, squat, [[100, 5]])
+    await repo.addSet(finished, squat) // added after finishing, never confirmed
+    await logSet(finished, bench, 60, 8)
+    const active = await startWorkoutAt(2000)
+    await logSet(active, squat, 120, 1)
+
+    const sessions = await repo.getSessions(squat)
+
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0].workoutId).toBe(finished)
+    expect(values(sessions[0].sets)).toEqual([
+      { exerciseId: squat, weightKg: 100, reps: 5, done: true },
+    ])
+  })
+
+  it('applies the limit after skipping workouts with no done set', async () => {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    const first = await finishedWorkout(1000, squat, [[90, 5]])
+    const second = await finishedWorkout(2000, squat, [[100, 5]])
+    const benchOnly = await finishedWorkout(3000, bench, [[60, 8]])
+    await repo.addSet(benchOnly, squat)
+
+    expect((await repo.getSessions(squat, 2)).map((s) => s.workoutId)).toEqual([second, first])
+    expect((await repo.getSessions(squat, 1)).map((s) => s.workoutId)).toEqual([second])
+  })
+})
+
+describe('unit setting', () => {
+  it('defaults to kg', async () => {
+    expect(await repo.getUnit()).toBe('kg')
+  })
+
+  it('keeps the last unit set', async () => {
+    await repo.setUnit('lb')
+    expect(await repo.getUnit()).toBe('lb')
+
+    await repo.setUnit('kg')
+    expect(await repo.getUnit()).toBe('kg')
+  })
+})
+
+describe('exportRows', () => {
+  it('exports done sets of finished workouts, oldest first, numbered per exercise', async () => {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    await finishedWorkout(2000, squat, [[110, 5]])
+    const older = await startWorkoutAt(1000)
+    await logSet(older, squat, 100, 5)
+    await logSet(older, bench, 60, 8)
+    await logSet(older, squat, 105, 3)
+    await repo.finishWorkout(older)
+    await repo.addSet(older, squat) // not done
+    const active = await startWorkoutAt(3000)
+    await logSet(active, squat, 120, 1)
+
+    expect(await repo.exportRows()).toEqual([
+      { date: 1000, exercise: 'Squat', set: 1, weightKg: 100, reps: 5 },
+      { date: 1000, exercise: 'Bench Press', set: 1, weightKg: 60, reps: 8 },
+      { date: 1000, exercise: 'Squat', set: 2, weightKg: 105, reps: 3 },
+      { date: 2000, exercise: 'Squat', set: 1, weightKg: 110, reps: 5 },
+    ])
+  })
+})

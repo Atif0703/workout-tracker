@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    // A fixed zone ahead of UTC, so tests catch code that uses UTC dates for local ones.
+    env: { TZ: 'Asia/Kolkata' },
     setupFiles: './src/test/setup.ts',
   },
 })
