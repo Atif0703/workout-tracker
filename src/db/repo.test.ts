@@ -297,6 +297,89 @@ describe('sets', () => {
   })
 })
 
+describe('removing sets between other exercises', () => {
+  // Creation order: squat, bench, squat, bench, squat. Weights label the sets.
+  async function interleaved(doneWeights: number[] = []) {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    const workoutId = await repo.startWorkout()
+    const ids: number[] = []
+    for (const [exercise, weight] of [
+      [squat, 100],
+      [bench, 60],
+      [squat, 105],
+      [bench, 65],
+      [squat, 110],
+    ]) {
+      ids.push(await logSet(workoutId, exercise, weight, 5, doneWeights.includes(weight)))
+    }
+    return { workoutId, ids, squat, bench }
+  }
+
+  async function layout(workoutId: number) {
+    return (await repo.getWorkoutSets(workoutId)).map((set) => [set.weightKg, set.order])
+  }
+
+  it('moves later sets of the same exercise into the freed slot on delete', async () => {
+    const { workoutId, ids } = await interleaved()
+
+    await repo.deleteSet(ids[0])
+
+    expect(await layout(workoutId)).toEqual([
+      [105, 1],
+      [60, 2],
+      [110, 3],
+      [65, 4],
+    ])
+  })
+
+  it('leaves earlier sets where they are on delete', async () => {
+    const { workoutId, ids } = await interleaved()
+
+    await repo.deleteSet(ids[2])
+
+    expect(await layout(workoutId)).toEqual([
+      [100, 1],
+      [60, 2],
+      [110, 3],
+      [65, 4],
+    ])
+  })
+
+  it('keeps exercise positions when finishing removes sets not done', async () => {
+    const { workoutId } = await interleaved([65, 105, 110])
+
+    await repo.finishWorkout(workoutId)
+
+    expect(await layout(workoutId)).toEqual([
+      [105, 1],
+      [65, 2],
+      [110, 3],
+    ])
+  })
+
+  it('drops an exercise whose only set is deleted', async () => {
+    const squat = await exerciseId('Squat')
+    const bench = await exerciseId('Bench Press')
+    const workoutId = await repo.startWorkout()
+    const first = await repo.addSet(workoutId, squat)
+    await repo.addSet(workoutId, bench)
+
+    await repo.deleteSet(first)
+
+    expect(await repo.getWorkoutSets(workoutId)).toMatchObject([{ exerciseId: bench, order: 2 }])
+  })
+
+  it('does nothing when deleting a set that does not exist', async () => {
+    const { workoutId, ids } = await interleaved()
+    const before = await repo.getWorkoutSets(workoutId)
+
+    await repo.deleteSet(ids.at(-1)! + 1)
+
+    expect(await repo.getWorkoutSets(workoutId)).toEqual(before)
+  })
+})
+
 describe('adding an exercise to a workout', () => {
   it('adds one blank set when there is no history', async () => {
     const squat = await exerciseId('Squat')

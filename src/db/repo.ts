@@ -27,17 +27,34 @@ export function startWorkout(): Promise<number> {
   })
 }
 
+/**
+ * Deletes the matching sets. The same exercise's later sets move up into the freed
+ * order values, so each exercise keeps its place in the workout.
+ * Must run inside a transaction on db.sets.
+ */
+async function removeSets(workoutId: number, isRemoved: (set: SetEntry) => boolean): Promise<void> {
+  const freeOrders = new Map<number, number[]>()
+  for (const set of await getWorkoutSets(workoutId)) {
+    const orders = freeOrders.get(set.exerciseId) ?? []
+    freeOrders.set(set.exerciseId, orders)
+    orders.push(set.order)
+
+    if (isRemoved(set)) {
+      await db.sets.delete(set.id)
+    } else {
+      const order = orders.shift()!
+      if (order !== set.order) await db.sets.update(set.id, { order })
+    }
+  }
+}
+
 /** Removes sets not done, and the whole workout if none remain. */
 export function finishWorkout(id: number): Promise<void> {
   return db.transaction('rw', db.workouts, db.sets, async () => {
     const workout = await getWorkout(id)
     if (!workout || isFinished(workout)) return
 
-    await db.sets
-      .where('workoutId')
-      .equals(id)
-      .filter((set) => !set.done)
-      .delete()
+    await removeSets(id, (set) => !set.done)
     if ((await db.sets.where('workoutId').equals(id).count()) === 0) {
       await db.workouts.delete(id)
     } else {
@@ -109,7 +126,10 @@ export async function updateSet(
 }
 
 export function deleteSet(id: number): Promise<void> {
-  return db.sets.delete(id)
+  return db.transaction('rw', db.sets, async () => {
+    const set = await db.sets.get(id)
+    if (set) await removeSets(set.workoutId, (other) => other.id === id)
+  })
 }
 
 /** Finished workouts with a done set of the exercise, newest first. */
