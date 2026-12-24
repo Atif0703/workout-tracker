@@ -7,7 +7,6 @@ import { cn } from '../lib/utils.ts'
 import { parseSet } from '../lib/validate.ts'
 import type { SetEntry, Unit } from '../types.ts'
 import { Button } from './ui/button.tsx'
-import { useIgnoreDoubleTap } from './useIgnoreDoubleTap.ts'
 import { useSetField } from './useSetField.ts'
 
 export type SetPatch = Partial<Pick<SetEntry, 'weightKg' | 'reps' | 'done'>>
@@ -28,7 +27,6 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
   const weight = useSetField(isBlank ? '' : toFieldText(set.weightKg, unit))
   const reps = useSetField(isBlank ? '' : String(set.reps))
   const [repeatsConfirm] = useState(createDoubleTapGuard)
-  const ignoreDoubleTap = useIgnoreDoubleTap()
 
   const isValid = parseSet(weight.text, reps.text) !== null
 
@@ -133,11 +131,7 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         variant="ghost-destructive"
         className="h-14 px-0"
         aria-label={`Delete set ${number}`}
-        onClick={(event) => {
-          // The next row, or what is below the last one, moves under the finger.
-          ignoreDoubleTap(event.nativeEvent)
-          onDelete()
-        }}
+        onClick={onDelete}
       >
         <X aria-hidden />
       </Button>

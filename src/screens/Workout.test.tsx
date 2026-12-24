@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppProviders } from '../components/AppProviders.tsx'
 import { db } from '../db/db.ts'
 import * as repo from '../db/repo.ts'
+import { clearRest, startRest } from '../lib/restTimers.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
 import { readDialog } from '../test/dialog.ts'
 import { pause, tapAt } from '../test/tap.ts'
@@ -880,6 +881,71 @@ describe('a double tap on "Delete set" in the question', () => {
     await act(() => storedSets(id))
     expect(await storedSets(id)).toMatchObject([{ done: true }, { done: false }])
     expect(question()).not.toBeInTheDocument()
+  })
+})
+
+describe('a double tap on something that goes away', () => {
+  const twoSets: [number, number, boolean][] = [
+    [100, 5, true],
+    [105, 5, false],
+  ]
+  const unchanged = [{ weightKg: 100, done: true }, { weightKg: 105, done: false }]
+  // At the right of a row, or beside that.
+  const behind = ['Delete set 2', 'Undo set 1']
+
+  it.each(behind)('does not press %s behind the rest timer', async (name) => {
+    const id = await squatSets(...twoSets)
+    startRest(id, Date.now())
+    renderWorkout(id)
+
+    tapAt(await findButton('Dismiss rest timer'), { time: 1000 })
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument()
+    tapAt(button(name), { time: 1300 })
+
+    await act(() => storedSets(id))
+    expect(await storedSets(id)).toMatchObject(unchanged)
+    clearRest(id)
+  })
+
+  it.each(behind)('does not press %s behind the save error', async (name) => {
+    const id = await squatSets(...twoSets)
+    renderWorkout(id)
+    await findReps(2)
+    failNextSetUpdate()
+    change(reps(2), '8')
+
+    tapAt(await findButton('Dismiss error'), { time: 1000 })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    tapAt(button(name), { time: 1300 })
+
+    await act(() => storedSets(id))
+    expect(await storedSets(id)).toMatchObject(unchanged)
+  })
+
+  it('does not delete the set that picking an exercise has just added', async () => {
+    const id = await repo.startWorkout()
+    renderWorkout(id)
+    fireEvent.click(await findButton('Add exercise'))
+
+    tapAt(button('Squat'), { time: 1000 })
+    tapAt(await findButton('Delete set 1'), { time: 1300 })
+
+    await act(() => storedSets(id))
+    expect(await storedSets(id)).toHaveLength(1)
+  })
+})
+
+describe('tapping "Add set" quickly', () => {
+  it('adds a set for every tap on it, wherever it has moved to', async () => {
+    const id = await squatSets([100, 5, false])
+    renderWorkout(id)
+    const add = await findButton('Add set')
+
+    for (const [index, y] of [200, 260, 320, 380, 440].entries()) {
+      tapAt(add, { y, time: 1000 + index * 150 })
+    }
+
+    await waitFor(async () => expect(await storedSets(id)).toHaveLength(6))
   })
 })
 

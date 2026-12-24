@@ -45,6 +45,14 @@ describe('Today', () => {
     expect(screen.queryByRole('link', { name: 'Resume workout' })).not.toBeInTheDocument()
   })
 
+  it('presses nothing on the workout screen when "Start workout" is double-tapped', async () => {
+    renderToday()
+
+    tapAt(await screen.findByRole('button', { name: 'Start workout' }), { time: 1000 })
+
+    expect(tapAt(await screen.findByText(/^Opened workout /), { time: 1300 })).toBe(false)
+  })
+
   it('resumes the active workout', async () => {
     const id = await repo.startWorkout()
     const user = userEvent.setup()

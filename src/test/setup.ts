@@ -1,7 +1,13 @@
 import 'fake-indexeddb/auto'
 import '@testing-library/jest-dom/vitest'
 import { cleanup, configure } from '@testing-library/react'
-import { afterEach } from 'vitest'
+import { afterEach, vi } from 'vitest'
+
+vi.mock('@testing-library/user-event', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@testing-library/user-event')>()
+  const { userEventWithPlaces } = await import('./places.ts')
+  return { ...original, default: userEventWithPlaces(original.default) }
+})
 
 // The 1 second default is too short for findBy and waitFor on a busy machine.
 configure({ asyncUtilTimeout: 5000 })

@@ -25,8 +25,8 @@ export const isDoubleTap = (first: Tap | null, second: Tap | null) =>
 
 /**
  * Returns a function to give every click on one button, which says whether it repeats the
- * one before. For a button that changes what it does but stays where it is; where another
- * control may end up under the finger, see useIgnoreDoubleTap.
+ * one before. For a button that changes what it does but stays where it is: a double tap
+ * that would press two controls is taken care of by DoubleTapProvider.
  */
 export function createDoubleTapGuard() {
   let last: Tap | null = null
