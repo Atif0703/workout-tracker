@@ -171,16 +171,19 @@ export function getExercise(id: number): Promise<Exercise | undefined> {
   return db.exercises.get(id)
 }
 
-/** Adds a custom exercise. Error messages are meant to be shown to the user. */
+/** A refused exercise name. The message is meant to be shown to the user. */
+export class ExerciseNameError extends Error {}
+
+/** Adds a custom exercise. Throws ExerciseNameError for a blank or taken name. */
 export async function addExercise(name: string): Promise<number> {
   const trimmed = name.trim()
-  if (!trimmed) throw new Error('Enter a name')
+  if (!trimmed) throw new ExerciseNameError('Enter a name')
 
   return db.transaction('rw', db.exercises, async () => {
     const lower = trimmed.toLowerCase()
     const exercises = await db.exercises.toArray()
     if (exercises.some((exercise) => exercise.name.toLowerCase() === lower)) {
-      throw new Error('That exercise already exists')
+      throw new ExerciseNameError('That exercise already exists')
     }
     return db.exercises.add({ name: trimmed, custom: true })
   })

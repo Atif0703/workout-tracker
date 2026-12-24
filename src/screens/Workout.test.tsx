@@ -606,3 +606,104 @@ describe('changing the unit while the screen is open', () => {
     await waitFor(async () => expect((await storedSets(id))[0].weightKg).toBeCloseTo(102.058, 3))
   })
 })
+
+describe('creating an exercise', () => {
+  async function openPicker(search = '') {
+    const id = await repo.startWorkout()
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await user.click(await findButton('Add exercise'))
+    if (search) await user.type(screen.getByRole('searchbox'), search)
+    return { id, user }
+  }
+
+  const nameField = () => screen.getByRole('textbox', { name: 'Exercise name' })
+  const custom = async () => (await repo.listExercises()).filter((exercise) => exercise.custom)
+
+  it('adds it to the workout with one blank set and closes the picker', async () => {
+    const { id, user } = await openPicker('Sled')
+
+    await user.click(button('New exercise'))
+    expect(nameField()).toHaveValue('Sled')
+    expect(nameField()).toHaveFocus()
+    await user.type(nameField(), ' Push')
+    await user.click(button('Save'))
+
+    const region = await screen.findByRole('region', { name: 'Sled Push' })
+    expect(within(region).getByRole('textbox', { name: 'Set 1 reps' })).toHaveValue('')
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Exercise name' })).not.toBeInTheDocument()
+    const [exercise] = await custom()
+    expect(await storedSets(id)).toMatchObject([{ exerciseId: exercise.id, done: false }])
+  })
+
+  it('creates it once on a double tap, without an error', async () => {
+    const { id, user } = await openPicker('Sled')
+    await user.click(button('New exercise'))
+
+    await user.dblClick(button('Save'))
+
+    await screen.findByRole('region', { name: 'Sled' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(await custom()).toHaveLength(1)
+    expect(await storedSets(id)).toHaveLength(1)
+  })
+
+  it.each([
+    ['   ', 'Enter a name'],
+    ['squat', 'That exercise already exists'],
+  ])('says why the name %j is refused', async (name, message) => {
+    const { id, user } = await openPicker()
+    await user.click(button('New exercise'))
+
+    await user.type(nameField(), `${name}{Enter}`)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(nameField()).toHaveValue(name)
+    expect(await storedSets(id)).toEqual([])
+  })
+
+  it('returns to the picker with the search intact on Cancel', async () => {
+    const { user } = await openPicker('ben')
+    await user.click(button('New exercise'))
+
+    await user.click(button('Cancel'))
+
+    expect(screen.getByRole('searchbox')).toHaveValue('ben')
+    expect(button('Bench Press')).toBeInTheDocument()
+  })
+
+  it('offers to add a search that has no matches', async () => {
+    const { user } = await openPicker('Sled Push')
+
+    await user.click(button('Add "Sled Push"'))
+
+    expect(nameField()).toHaveValue('Sled Push')
+  })
+
+  it('does not offer that while something matches', async () => {
+    await openPicker('ben')
+
+    expect(screen.queryByRole('button', { name: /^Add "/ })).not.toBeInTheDocument()
+  })
+
+  it('can be retried when adding it to the workout fails', async () => {
+    const { id, user } = await openPicker('Sled')
+    await user.click(button('New exercise'))
+    const fail = () => {
+      throw new Error('disk full')
+    }
+    db.sets.hook('creating', fail)
+
+    await user.click(button('Save'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't save the exercise. Please try again.",
+    )
+    db.sets.hook('creating').unsubscribe(fail)
+    await user.click(button('Save'))
+
+    await screen.findByRole('region', { name: 'Sled' })
+    expect(await custom()).toHaveLength(1)
+    expect(await storedSets(id)).toHaveLength(1)
+  })
+})

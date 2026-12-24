@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ExercisePicker } from '../components/ExercisePicker.tsx'
 import { RestTimer } from '../components/RestTimer.tsx'
@@ -45,6 +45,7 @@ function WorkoutScreen({ id }: { id: number }) {
   const navigate = useNavigate()
   const [picking, setPicking] = useState(false)
   const [finishing, setFinishing] = useState(false)
+  const created = useRef<{ name: string; id: number } | null>(null)
   const [restStartedAt, setRestStartedAt] = useState<number | null>(null)
   // What has failed to save and not been saved since.
   const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set())
@@ -85,6 +86,16 @@ function WorkoutScreen({ id }: { id: number }) {
   }
 
   const setKeys = (setId: number, fields: string[]) => fields.map((field) => `${setId}:${field}`)
+
+  // Kept so that a retry after a failure doesn't try to create the same exercise again.
+  async function createExercise(name: string) {
+    if (created.current?.name !== name) {
+      created.current = { name, id: await repo.addExercise(name) }
+    }
+    await repo.addExerciseToWorkout(id, created.current.id)
+    created.current = null
+    setPicking(false)
+  }
 
   async function finish() {
     const worked = await attempt(['finish'], async () => {
@@ -158,6 +169,7 @@ function WorkoutScreen({ id }: { id: number }) {
               repo.addExerciseToWorkout(id, exerciseId),
             )
           }}
+          onCreate={createExercise}
           onCancel={() => setPicking(false)}
         />
       ) : (
