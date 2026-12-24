@@ -46,7 +46,7 @@
 
 html {
   /* Keeps a focused input clear of the nav bar and the dock. */
-  scroll-padding-bottom: calc(var(--nav-height) + 96px + env(safe-area-inset-bottom));
+  scroll-padding-bottom: calc(var(--nav-height) + 176px + env(safe-area-inset-bottom));
 }
 
 body {

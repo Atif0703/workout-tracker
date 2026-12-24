@@ -46,7 +46,8 @@ function WorkoutScreen({ id }: { id: number }) {
   const [picking, setPicking] = useState(false)
   const [finishing, setFinishing] = useState(false)
   const [restStartedAt, setRestStartedAt] = useState<number | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // What has failed to save and not been saved since.
+  const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set())
 
   // Finishing can delete the workout just before we leave: don't call that "not found".
   if (data === undefined || (data === null && finishing)) return <h1>Workout</h1>
@@ -55,7 +56,9 @@ function WorkoutScreen({ id }: { id: number }) {
       <>
         <h1>Workout</h1>
         <p>Workout not found.</p>
-        <Link to="/">Go to Today</Link>
+        <Link className="button" to="/">
+          Go to Today
+        </Link>
       </>
     )
   }
@@ -66,19 +69,25 @@ function WorkoutScreen({ id }: { id: number }) {
   const groups = groupByExercise(sets)
   const added = new Set(sets.map((set) => set.exerciseId))
 
-  /** Runs a write, reporting a failure on screen. Resolves to whether it worked. */
-  async function attempt(write: () => Promise<unknown>) {
+  /**
+   * Runs a write of the things named by `keys`, reporting a failure on screen until
+   * they are written. Resolves to whether it worked.
+   */
+  async function attempt(keys: string[], write: () => Promise<unknown>) {
     try {
       await write()
+      setUnsaved((current) => new Set([...current].filter((key) => !keys.includes(key))))
       return true
     } catch {
-      setError("Couldn't save your last change. Please try again.")
+      setUnsaved((current) => new Set([...current, ...keys]))
       return false
     }
   }
 
+  const setKeys = (setId: number, fields: string[]) => fields.map((field) => `${setId}:${field}`)
+
   async function finish() {
-    await attempt(async () => {
+    const worked = await attempt(['finish'], async () => {
       const current = await repo.getWorkoutSets(id)
       const warning = !current.some((set) => set.done)
         ? 'No sets are confirmed, so this workout will be discarded. Finish anyway?'
@@ -91,6 +100,7 @@ function WorkoutScreen({ id }: { id: number }) {
       await repo.finishWorkout(id)
       navigate('/')
     })
+    if (!worked) setFinishing(false)
   }
 
   return (
@@ -108,19 +118,32 @@ function WorkoutScreen({ id }: { id: number }) {
           <ol>
             {exerciseSets.map((set, index) => (
               <SetRow
-                key={set.id}
+                // A new unit re-reads the stored weight, so the text matches its label.
+                key={`${set.id}-${unit}`}
                 set={set}
                 number={index + 1}
                 unit={unit}
-                onSave={(patch) => attempt(() => repo.updateSet(set.id, patch))}
+                onSave={(patch) =>
+                  attempt(setKeys(set.id, Object.keys(patch)), () => repo.updateSet(set.id, patch))
+                }
                 onConfirm={() => {
                   if (!isFinished) setRestStartedAt(Date.now())
                 }}
-                onDelete={() => void attempt(() => repo.deleteSet(set.id))}
+                onDelete={() =>
+                  // Deleting the set also settles anything of it that had failed to save.
+                  void attempt(setKeys(set.id, ['delete', 'weightKg', 'reps', 'done']), () =>
+                    repo.deleteSet(set.id),
+                  )
+                }
               />
             ))}
           </ol>
-          <button type="button" onClick={() => void attempt(() => repo.addSet(id, exerciseId))}>
+          <button
+            type="button"
+            onClick={() =>
+              void attempt([`add-set:${exerciseId}`], () => repo.addSet(id, exerciseId))
+            }
+          >
             Add set
           </button>
         </section>
@@ -131,7 +154,9 @@ function WorkoutScreen({ id }: { id: number }) {
           exercises={exercises.filter((exercise) => !added.has(exercise.id))}
           onPick={(exerciseId) => {
             setPicking(false)
-            void attempt(() => repo.addExerciseToWorkout(id, exerciseId))
+            void attempt([`add-exercise:${exerciseId}`], () =>
+              repo.addExerciseToWorkout(id, exerciseId),
+            )
           }}
           onCancel={() => setPicking(false)}
         />
@@ -150,10 +175,10 @@ function WorkoutScreen({ id }: { id: number }) {
       {/* Last on the screen and sticky: it floats above the nav bar while scrolling,
           and at the end of the page sits in its own space. */}
       <div className="dock">
-        {error && (
+        {unsaved.size > 0 && (
           <div className="error">
-            <p role="alert">{error}</p>
-            <button type="button" aria-label="Dismiss error" onClick={() => setError(null)}>
+            <p role="alert">Couldn't save your last change. Please try again.</p>
+            <button type="button" aria-label="Dismiss error" onClick={() => setUnsaved(new Set())}>
               Dismiss
             </button>
           </div>

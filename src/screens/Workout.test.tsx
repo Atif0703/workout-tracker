@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -52,6 +52,7 @@ describe('loading a workout', () => {
     renderWorkout(id)
 
     expect(await screen.findByText('Workout not found.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to Today' })).toHaveClass('button')
     await user.click(screen.getByRole('link', { name: 'Go to Today' }))
     expect(screen.getByText('Today screen')).toBeInTheDocument()
   })
@@ -444,5 +445,164 @@ describe('failed writes', () => {
 
     await user.click(button('Confirm set 1'))
     await expectStored(id, { weightKg: 5, reps: 8, done: true })
+  })
+})
+
+/** A workout with one squat set of 100 kg x 5, not done unless asked. */
+async function squatSet({ done = false } = {}) {
+  await finishedWorkout([['Squat', 100, 5]])
+  const id = await workoutWith('Squat')
+  if (done) await repo.updateSet((await storedSets(id))[0].id, { done: true })
+  return id
+}
+
+/** Makes the next write of a set fail, and only that one. */
+function failNextSetUpdate() {
+  const fail = () => {
+    db.sets.hook('updating').unsubscribe(fail)
+    throw new Error('disk full')
+  }
+  db.sets.hook('updating', fail)
+}
+
+const change = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } })
+
+describe('writes that are still in flight', () => {
+  it('includes a failing edit in the confirm that follows it at once', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+
+    change(reps(), '8')
+    fireEvent.click(button('Confirm set 1'))
+
+    await expectStored(id, { weightKg: 100, reps: 8, done: true })
+  })
+
+  it('ends with the last text when it returns to the stored one at once', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+
+    change(reps(), '50')
+    change(reps(), '5')
+
+    // Read after both writes: a later transaction on the same table waits for them.
+    expect(await storedSets(id)).toMatchObject([{ reps: 5 }])
+  })
+
+  it('keeps what was typed when the screen is left at once', async () => {
+    const id = await squatSet()
+    const user = userEvent.setup()
+    const view = renderWorkout(id)
+
+    await user.type(await findReps(), '0')
+    view.unmount()
+
+    expect(await storedSets(id)).toMatchObject([{ reps: 50 }])
+  })
+
+  it('keeps what was typed into a done set when finishing at once', async () => {
+    const id = await squatSet({ done: true })
+    const user = userEvent.setup()
+    renderWorkout(id)
+
+    await user.type(await findReps(), '0')
+    await user.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedSets(id)).toMatchObject([{ reps: 50, done: true }])
+  })
+})
+
+describe('the save error', () => {
+  const noError = () => waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+
+  it('clears once a later edit saves the failed value', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+    change(reps(), '8')
+    await screen.findByRole('alert')
+
+    change(reps(), '9')
+
+    await noError()
+    await expectStored(id, { reps: 9 })
+  })
+
+  it('clears once a confirm that failed is tapped again', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+    fireEvent.click(button('Confirm set 1'))
+    await screen.findByRole('alert')
+
+    fireEvent.click(button('Confirm set 1'))
+
+    await noError()
+  })
+
+  it('stays while the failed value is still unsaved', async () => {
+    const id = await squatSet({ done: true })
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+    change(reps(), '8')
+    await screen.findByRole('alert')
+
+    change(reps(), '')
+    fireEvent.click(button('Undo set 1'))
+
+    await findButton('Confirm set 1')
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('clears when the set that failed to save is deleted', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+    change(reps(), '8')
+    await screen.findByRole('alert')
+
+    fireEvent.click(button('Delete set 1'))
+
+    await noError()
+  })
+})
+
+describe('after finishing fails', () => {
+  it('still reports the workout as not found if it goes away', async () => {
+    const id = await squatSet({ done: true })
+    renderWorkout(id)
+    const fail = () => {
+      throw new Error('disk full')
+    }
+    db.workouts.hook('updating', fail)
+    fireEvent.click(await findButton('Finish workout'))
+    await screen.findByRole('alert')
+    db.workouts.hook('updating').unsubscribe(fail)
+
+    await act(() => repo.deleteWorkout(id))
+
+    expect(await screen.findByText('Workout not found.')).toBeInTheDocument()
+  })
+})
+
+describe('changing the unit while the screen is open', () => {
+  it('shows the weight in the new unit and reads edits in it', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+
+    await act(() => repo.setUnit('lb'))
+
+    await waitFor(() => expect(weight(1, 'lb')).toHaveValue('220.5'))
+    change(weight(1, 'lb'), '225')
+    await waitFor(async () => expect((await storedSets(id))[0].weightKg).toBeCloseTo(102.058, 3))
   })
 })

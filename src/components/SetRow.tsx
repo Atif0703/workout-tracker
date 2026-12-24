@@ -21,30 +21,36 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
   const isBlank = !set.done && set.reps === 0
   const [weight, setWeight] = useState(() => (isBlank ? '' : toFieldText(set.weightKg, unit)))
   const [reps, setReps] = useState(() => (isBlank ? '' : String(set.reps)))
-  // The text that matches what is stored; null after a failed write. A field is only
-  // written when it differs, so a weight shown rounded is not overwritten by the rounding.
+  // The text known to match what is stored; null while a write is unsettled or after it
+  // failed. A field is only written when it differs, so a weight shown rounded is not
+  // overwritten by the rounding.
   const stored = useRef<{ weight: string | null; reps: string | null }>({ weight, reps })
+  const latestWrite = useRef<{ weight?: object; reps?: object }>({})
 
   const isValid = parseSet(weight, reps) !== null
 
-  /** Writes whichever fields changed, if the set is valid, plus any extra patch. */
+  /** Writes whichever fields are not known to be stored, if valid, plus any extra patch. */
   async function save(weightText: string, repsText: string, extra: SetPatch = {}) {
     const parsed = parseSet(weightText, repsText)
     const patch = { ...extra }
+    const write = {}
     if (parsed && weightText !== stored.current.weight) {
       patch.weightKg = toKg(parsed.weight, unit)
-      stored.current.weight = weightText
+      stored.current.weight = null
+      latestWrite.current.weight = write
     }
     if (parsed && repsText !== stored.current.reps) {
       patch.reps = parsed.reps
-      stored.current.reps = repsText
+      stored.current.reps = null
+      latestWrite.current.reps = write
     }
     if (Object.keys(patch).length === 0) return true
 
     const saved = await onSave(patch)
-    if (!saved) {
-      if ('weightKg' in patch) stored.current.weight = null
-      if ('reps' in patch) stored.current.reps = null
+    if (saved) {
+      // A newer write of the same field may still be on its way.
+      if (latestWrite.current.weight === write) stored.current.weight = weightText
+      if (latestWrite.current.reps === write) stored.current.reps = repsText
     }
     return saved
   }
