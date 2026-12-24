@@ -330,6 +330,8 @@ describe('rest timer', () => {
     expect(await screen.findByRole('timer')).toHaveTextContent('1:30')
 
     vi.setSystemTime(1_000_000 + 100_000)
+    // The timer can be on screen before its effect has started listening: run that first.
+    await act(async () => {})
     act(() => void document.dispatchEvent(new Event('visibilitychange')))
     expect(screen.getByRole('timer')).toHaveTextContent('Rest over')
 

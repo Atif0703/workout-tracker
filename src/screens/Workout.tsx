@@ -53,6 +53,10 @@ function WorkoutScreen({ id }: { id: number }) {
   // Set while this screen is deleting its own workout.
   const [leaving, setLeaving] = useState(false)
   const goBack = useGoBack('/history')
+  // This screen's set deletions, run one at a time.
+  const deletions = useRef(Promise.resolve())
+  // True from confirming the last set's deletion, so that we leave only once.
+  const deletingWorkout = useRef(false)
   const { key: visit } = useLocation()
   const created = useRef<{ name: string; id: number } | null>(null)
   const [restStartedAt, setRestStartedAt] = useState(() => getRestStart(id))
@@ -88,6 +92,9 @@ function WorkoutScreen({ id }: { id: number }) {
   const groups = groupByExercise(sets)
   const added = new Set(sets.map((set) => set.exerciseId))
 
+  const markUnsaved = (keys: string[]) =>
+    setUnsaved((current) => new Set([...current, ...keys]))
+
   /**
    * Runs a write of the things named by `keys`, reporting a failure on screen until
    * they are written. Resolves to whether it worked.
@@ -98,7 +105,7 @@ function WorkoutScreen({ id }: { id: number }) {
       setUnsaved((current) => new Set([...current].filter((key) => !keys.includes(key))))
       return true
     } catch {
-      setUnsaved((current) => new Set([...current, ...keys]))
+      markUnsaved(keys)
       return false
     }
   }
@@ -136,19 +143,36 @@ function WorkoutScreen({ id }: { id: number }) {
 
   const date = dateLabels([workout.startedAt])[0]
 
-  async function deleteSet(setId: number) {
-    // A finished workout goes with its last set.
-    const removesWorkout = isFinished && sets.length === 1
-    const warning = `This is the last set, so the workout of ${date} will be deleted too. This can't be undone. Delete it?`
-    if (removesWorkout && !window.confirm(warning)) return
-    if (removesWorkout) setLeaving(true)
+  // Deleting the set also settles anything of it that had failed to save.
+  const deleteKeys = (setId: number) => setKeys(setId, ['delete', 'weightKg', 'reps', 'done'])
 
-    // Deleting the set also settles anything of it that had failed to save.
-    const deleted = await attempt(setKeys(setId, ['delete', 'weightKg', 'reps', 'done']), () =>
-      repo.deleteSet(setId),
-    )
-    if (!deleted) setLeaving(false)
-    else if (removesWorkout) goBack()
+  async function deleteSet(setId: number) {
+    if (deletingWorkout.current) return
+    // A finished workout goes with its last set. Read now: the screen may be behind.
+    const stored = isFinished ? await repo.getWorkoutSets(id) : []
+    const removesWorkout = stored.length === 1 && stored[0].id === setId
+    if (removesWorkout) {
+      const warning = `This is the last set, so the workout of ${date} will be deleted too. This can't be undone. Delete it?`
+      if (!window.confirm(warning)) return
+      deletingWorkout.current = true
+      setLeaving(true)
+    }
+
+    const deleted = await attempt(deleteKeys(setId), () => repo.deleteSet(setId))
+    if (!removesWorkout) return
+    if (deleted) {
+      goBack()
+    } else {
+      deletingWorkout.current = false
+      setLeaving(false)
+    }
+  }
+
+  function queueDelete(setId: number) {
+    deletions.current = deletions.current
+      .then(() => deleteSet(setId))
+      // Reported, and caught so that later deletions still run.
+      .catch(() => markUnsaved(deleteKeys(setId)))
   }
 
   function beginRest() {
@@ -165,7 +189,7 @@ function WorkoutScreen({ id }: { id: number }) {
 
   return (
     <div className="workout">
-      {isFinished && <BackButton fallback="/history" />}
+      {isFinished && <BackButton fallback="/history" disabled={leaving} />}
       <h1>{isFinished ? `Workout · ${date}` : 'Workout'}</h1>
 
       {groups.map(([exerciseId, exerciseSets]) => (
@@ -194,7 +218,7 @@ function WorkoutScreen({ id }: { id: number }) {
                 onConfirm={() => {
                   if (!isFinished) beginRest()
                 }}
-                onDelete={() => void deleteSet(set.id)}
+                onDelete={() => queueDelete(set.id)}
               />
             ))}
           </ol>

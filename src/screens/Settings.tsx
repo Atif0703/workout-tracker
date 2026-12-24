@@ -15,7 +15,9 @@ const loadRows = () => repo.exportRows().catch(() => null)
 export function Settings() {
   const unit = useLiveQuery(repo.getUnit)
   // Read ahead of the tap: iOS only allows sharing straight from one.
-  const rows = useLiveQuery(loadRows)
+  // Counts the reads that failed, so that the next tap has a fresh one.
+  const [failedReads, setFailedReads] = useState(0)
+  const rows = useLiveQuery(loadRows, [failedReads])
   const [error, setError] = useState<string | null>(null)
   const [nothing, setNothing] = useState(false)
 
@@ -38,6 +40,7 @@ export function Settings() {
       const type = 'text/csv;charset=utf-8'
       await saveFile(new File([BYTE_ORDER_MARK, toCsv(rows)], name, { type }))
     } catch {
+      if (rows === null) setFailedReads((count) => count + 1)
       setError("Couldn't export your workouts. Please try again.")
     }
   }

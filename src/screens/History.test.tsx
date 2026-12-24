@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -91,6 +91,18 @@ describe('History', () => {
     expect(older).not.toHaveTextContent('1 sets')
   })
 
+  it('shows only the set count when no set is done', async () => {
+    const id = await workoutAt(DEC_20, [['Squat', 100, 5]])
+    const [set] = await repo.getWorkoutSets(id)
+    await repo.updateSet(set.id, { done: false })
+
+    renderAt('/history')
+
+    const [row] = await rows()
+    expect(row).toHaveTextContent('0 sets')
+    expect(row.querySelectorAll('p')).toHaveLength(1)
+  })
+
   it('tells apart the delete buttons of two workouts on one day by time', async () => {
     await workoutAt(at(2026, 11, 20, 8), [['Squat', 100, 5]])
     await workoutAt(at(2026, 11, 20, 18), [['Squat', 100, 5]])
@@ -100,10 +112,14 @@ describe('History', () => {
     const names = (await screen.findAllByRole('button', { name: /^Delete workout of / })).map(
       (button) => button.getAttribute('aria-label'),
     )
-    expect(names).toEqual([
-      expect.stringContaining('6:00'),
-      expect.stringContaining('8:00'),
-    ])
+    const label = (hour: number) =>
+      new Date(at(2026, 11, 20, hour)).toLocaleString(undefined, {
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    expect(names).toEqual([18, 8].map((hour) => `Delete workout of ${label(hour)}`))
   })
 })
 
@@ -224,7 +240,7 @@ describe('deleting the last set of a finished workout', () => {
 
     await user.click(await findButton('Delete set 1'))
 
-    expect(await screen.findByText(/Today screen|No finished workouts yet/)).toBeInTheDocument()
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
     expect(screen.queryByText('Workout not found.')).not.toBeInTheDocument()
     expect(await repo.getWorkout(id)).toBeUndefined()
   })
@@ -238,6 +254,69 @@ describe('deleting the last set of a finished workout', () => {
     await user.click(await findButton('Delete set 1'))
 
     expect(await screen.findByText('No finished workouts yet.')).toBeInTheDocument()
+  })
+
+  it('asks when both of two sets are deleted without a pause', async () => {
+    const id = await workoutAt(DEC_20, [
+      ['Squat', 100, 5],
+      ['Squat', 105, 3],
+    ])
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderAt(`/workout/${id}`)
+    await findButton('Delete set 2')
+    const [first, second] = screen.getAllByRole('button', { name: /^Delete set / })
+
+    fireEvent.click(first)
+    fireEvent.click(second)
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+    expect(await repo.getWorkoutSets(id)).toMatchObject([{ weightKg: 105 }])
+    expect(await repo.getWorkout(id)).toBeDefined()
+  })
+
+  it('still deletes other sets after one deletion fails', async () => {
+    const id = await workoutAt(DEC_20, [
+      ['Squat', 100, 5],
+      ['Squat', 105, 3],
+      ['Squat', 110, 1],
+    ])
+    vi.spyOn(repo, 'deleteSet').mockRejectedValueOnce(new Error('full'))
+    renderAt(`/workout/${id}`)
+    await findButton('Delete set 3')
+    const [first, second] = screen.getAllByRole('button', { name: /^Delete set / })
+
+    fireEvent.click(first)
+    fireEvent.click(second)
+
+    await waitFor(async () =>
+      expect((await repo.getWorkoutSets(id)).map((set) => set.weightKg)).toEqual([100, 110]),
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save")
+  })
+
+  it('ignores further deletes and Back while the workout is being deleted', async () => {
+    const id = await workoutAt(DEC_20, [['Squat', 100, 5]])
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const deleteSet = repo.deleteSet
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const spy = vi.spyOn(repo, 'deleteSet').mockImplementation(async (setId) => {
+      await held
+      await deleteSet(setId)
+    })
+    // Going back twice would pass Today and reach History.
+    const user = renderAt('/history', '/', `/workout/${id}`)
+
+    await user.click(await findButton('Delete set 1'))
+    await waitFor(() => expect(spy).toHaveBeenCalled())
+    await user.click(screen.getByRole('button', { name: 'Delete set 1' }))
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('button', { name: 'Delete set 1' })).toBeInTheDocument()
+    await act(async () => release())
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(spy).toHaveBeenCalledOnce()
   })
 
   it('does not ask while other sets remain', async () => {

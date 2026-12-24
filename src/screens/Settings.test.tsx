@@ -157,6 +157,20 @@ describe('export', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't export")
   })
 
+  it('reads again after a failed read, so a second tap succeeds', async () => {
+    await finishedWorkout([['Squat', 100, 5]])
+    vi.spyOn(repo, 'exportRows').mockRejectedValueOnce(new Error('broken'))
+    const { user } = renderSettings()
+    await user.click(await exportButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't export")
+
+    await waitFor(async () => {
+      await user.click(await exportButton())
+      expect(names).toEqual(['workouts-2026-12-24.csv'])
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('says so when the file cannot be made, and clears that on success', async () => {
     await finishedWorkout([['Squat', 100, 5]])
     vi.mocked(URL.createObjectURL).mockImplementationOnce(() => {
