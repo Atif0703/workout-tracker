@@ -12,10 +12,10 @@ import { Button } from '../components/ui/button.tsx'
 import { useConfirm, type ConfirmOptions } from '../components/useConfirm.ts'
 import { useFinishWorkout } from '../components/useFinishWorkout.ts'
 import { useGoBack } from '../components/useGoBack.ts'
+import { useIgnoreDoubleTap } from '../components/useIgnoreDoubleTap.ts'
 import { useLocalDay } from '../components/useLocalDay.ts'
 import * as repo from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
-import { createDoubleTapGuard } from '../lib/doubleTap.ts'
 import { dateLabels, dayLabel, localDay } from '../lib/format.ts'
 import { normalizeName } from '../lib/names.ts'
 import { clearRest, getRestStart, startRest } from '../lib/restTimers.ts'
@@ -93,7 +93,7 @@ function WorkoutScreen({ id }: { id: number }) {
   const [questions] = useState(createQueue)
   // The sets waiting in either, so that a double tap doesn't ask again.
   const deleting = useRef(new Set<number>())
-  const [isDoubleTap] = useState(createDoubleTapGuard)
+  const ignoreDoubleTap = useIgnoreDoubleTap()
   const { key: visit } = useLocation()
   const created = useRef<{ name: string; id: number } | null>(null)
   const [restStartedAt, setRestStartedAt] = useState(() => getRestStart(id))
@@ -363,10 +363,7 @@ function WorkoutScreen({ id }: { id: number }) {
                     onConfirm={() => {
                       if (!isFinished) beginRest()
                     }}
-                    onDelete={(click) => {
-                      // The next set may have moved under a finger that is double-tapping.
-                      if (!isDoubleTap(click)) void requestDelete(set.id)
-                    }}
+                    onDelete={() => void requestDelete(set.id)}
                   />
                 </SetItem>
               ))}
@@ -407,7 +404,15 @@ function WorkoutScreen({ id }: { id: number }) {
       )}
 
       {!isFinished && (
-        <Button type="button" variant="secondary" onClick={() => void finish()}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={(event) => {
+            // With nothing to ask, this goes straight to another screen.
+            ignoreDoubleTap(event.nativeEvent)
+            void finish()
+          }}
+        >
           Finish workout
         </Button>
       )}

@@ -19,18 +19,21 @@ export function toTap(click: MouseEvent): Tap | null {
 export const isSamePlace = (a: Tap | null, b: Tap | null) =>
   a !== null && b !== null && Math.hypot(a.x - b.x, a.y - b.y) < SAME_PLACE
 
+/** Whether a tap repeats an earlier one: the second of a double tap. */
+export const isDoubleTap = (first: Tap | null, second: Tap | null) =>
+  isSamePlace(first, second) && second!.time - first!.time < DOUBLE_TAP_TIME
+
 /**
- * Returns a function to give every click on a kind of button. It says whether the click
- * is a double tap's second one, which may land on a button that has only just moved or
- * changed under the finger.
+ * Returns a function to give every click on one button, which says whether it repeats the
+ * one before. For a button that changes what it does but stays where it is; where another
+ * control may end up under the finger, see useIgnoreDoubleTap.
  */
 export function createDoubleTapGuard() {
   let last: Tap | null = null
 
   return (click: MouseEvent): boolean => {
     const previous = last
-    const tap = toTap(click)
-    last = tap
-    return isSamePlace(tap, previous) && tap!.time - previous!.time < DOUBLE_TAP_TIME
+    last = toTap(click)
+    return isDoubleTap(previous, last)
   }
 }

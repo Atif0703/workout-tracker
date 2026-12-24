@@ -7,6 +7,7 @@ import { cn } from '../lib/utils.ts'
 import { parseSet } from '../lib/validate.ts'
 import type { SetEntry, Unit } from '../types.ts'
 import { Button } from './ui/button.tsx'
+import { useIgnoreDoubleTap } from './useIgnoreDoubleTap.ts'
 import { useSetField } from './useSetField.ts'
 
 export type SetPatch = Partial<Pick<SetEntry, 'weightKg' | 'reps' | 'done'>>
@@ -19,14 +20,15 @@ interface Props {
   /** Resolves to false if the write failed. */
   onSave: (patch: SetPatch) => Promise<boolean>
   onConfirm: () => void
-  onDelete: (click: MouseEvent) => void
+  onDelete: () => void
 }
 
 export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props) {
   const isBlank = !set.done && set.reps === 0
   const weight = useSetField(isBlank ? '' : toFieldText(set.weightKg, unit))
   const reps = useSetField(isBlank ? '' : String(set.reps))
-  const [isDoubleTap] = useState(createDoubleTapGuard)
+  const [repeatsConfirm] = useState(createDoubleTapGuard)
+  const ignoreDoubleTap = useIgnoreDoubleTap()
 
   const isValid = parseSet(weight.text, reps.text) !== null
 
@@ -119,7 +121,7 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         disabled={!set.done && !isValid}
         onClick={(event) => {
           // The second tap of a double tap would undo the first.
-          if (!isDoubleTap(event.nativeEvent)) void toggleDone()
+          if (!repeatsConfirm(event.nativeEvent)) void toggleDone()
         }}
       >
         <m.span initial={false} animate={{ scale: set.done ? [0.6, 1.2, 1] : 1 }}>
@@ -131,7 +133,11 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         variant="ghost-destructive"
         className="h-14 px-0"
         aria-label={`Delete set ${number}`}
-        onClick={(event) => onDelete(event.nativeEvent)}
+        onClick={(event) => {
+          // The next row, or what is below the last one, moves under the finger.
+          ignoreDoubleTap(event.nativeEvent)
+          onDelete()
+        }}
       >
         <X aria-hidden />
       </Button>

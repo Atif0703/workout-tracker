@@ -7,6 +7,7 @@ import { AppProviders } from '../components/AppProviders.tsx'
 import * as repo from '../db/repo.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
 import { readDialog } from '../test/dialog.ts'
+import { pause } from '../test/tap.ts'
 import { History } from './History.tsx'
 import { Workout } from './Workout.tsx'
 
@@ -173,6 +174,7 @@ describe('deleting a workout', () => {
     const last = show(LAST_YEAR, { year: 'numeric' })
     expect(await workoutLink(last)).toHaveFocus()
 
+    await pause()
     await user.click(await deleteButton(last))
     await readDialog()
     await user.click(screen.getByRole('button', { name: 'Delete workout' }))

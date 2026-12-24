@@ -12,6 +12,7 @@ import {
   AlertDialogTitle,
 } from './ui/alert-dialog.tsx'
 import { ConfirmContext, type ConfirmOptions, type Question } from './useConfirm.ts'
+import { useIgnoreDoubleTap } from './useIgnoreDoubleTap.ts'
 
 // How long, in ms, a new question can't be confirmed. The button may appear under a finger
 // that is double-tapping, which would answer before the question was seen.
@@ -96,6 +97,7 @@ interface QuestionDialogProps {
 
 function QuestionDialog({ request, openedBy, onCloseAutoFocus }: QuestionDialogProps) {
   const { options, settle } = request
+  const ignoreDoubleTap = useIgnoreDoubleTap()
   // When the question could first be seen; null until then.
   const shownAt = useRef<number | null>(null)
   const openingTap = useRef<Tap | null>(null)
@@ -138,6 +140,8 @@ function QuestionDialog({ request, openedBy, onCloseAutoFocus }: QuestionDialogP
           <AlertDialogCancel
             onClick={(event) => {
               if (isTooSoon(event.nativeEvent) && repeatsOpeningTap(event.nativeEvent)) event.preventDefault()
+              // The dialog closes, and what is behind it must not take a second tap.
+              else ignoreDoubleTap(event.nativeEvent)
             }}
           >
             Cancel
@@ -145,9 +149,13 @@ function QuestionDialog({ request, openedBy, onCloseAutoFocus }: QuestionDialogP
           <AlertDialogAction
             variant={options.destructive ? 'destructive' : 'default'}
             onClick={(event) => {
-              if (isTooSoon(event.nativeEvent)) event.preventDefault()
+              if (isTooSoon(event.nativeEvent)) {
+                event.preventDefault()
+                return
+              }
+              ignoreDoubleTap(event.nativeEvent)
               // Before the dialog closes, which would answer false.
-              else settle(true)
+              settle(true)
             }}
           >
             {options.confirmLabel}

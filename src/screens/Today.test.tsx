@@ -7,6 +7,7 @@ import * as repo from '../db/repo.ts'
 import { getRestStart, startRest } from '../lib/restTimers.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
 import { readDialog } from '../test/dialog.ts'
+import { tapAt } from '../test/tap.ts'
 import { Today } from './Today.tsx'
 
 beforeEach(resetDatabase)
@@ -148,6 +149,15 @@ describe('an active workout from an earlier day', () => {
     await expectNewWorkout(id)
     expect(await repo.getWorkout(id)).toMatchObject({ startedAt: STARTED, finishedAt: at(25, 9) })
     expect(getRestStart(id)).toBeNull()
+  })
+
+  it('is finished once on a double tap, which presses nothing on the next screen', async () => {
+    const { id } = await forgotten(true)
+
+    tapAt(button(FRESH), { time: 1000 })
+    await expectNewWorkout(id)
+
+    expect(tapAt(screen.getByText(/^Opened workout /), { time: 1300 })).toBe(false)
   })
 
   it('asks before removing sets that are not confirmed', async () => {

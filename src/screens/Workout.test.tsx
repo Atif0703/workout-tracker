@@ -422,6 +422,7 @@ describe('finishing', () => {
     expect(screen.queryByText('Today screen')).not.toBeInTheDocument()
     expect((await repo.getWorkout(id))!.finishedAt).toBeNull()
     expect(await storedSets(id)).toHaveLength(2)
+    await pause()
     await user.click(button('Finish workout'))
     expect(await findDialog()).toBeInTheDocument()
   })
@@ -742,6 +743,21 @@ describe('a double tap on the delete button', () => {
     await waitFor(async () => expect(await storedWeights(id)).toEqual([105]))
   })
 
+  it('does not press "Add set" when that takes the place of the last row', async () => {
+    const id = await squatSets(...sets)
+    renderWorkout(id)
+    await findReps(3)
+    tapAt(button('Delete set 3'), { time: 1000 })
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Set 3 reps' })).toBeNull())
+
+    tapAt(button('Add set'), { time: 1200 })
+    await act(() => storedSets(id))
+    expect(await storedWeights(id)).toEqual([100, 105])
+
+    tapAt(button('Add set'), { time: 1700 })
+    await waitFor(async () => expect(await storedWeights(id)).toEqual([100, 105, 105]))
+  })
+
   it('leaves the keyboard alone', async () => {
     const id = await deleteFirst()
 
@@ -845,6 +861,38 @@ describe('deleting a confirmed set', () => {
 
     expect(await screen.findByRole('alertdialog')).toHaveAccessibleName(/^Delete the workout of /)
     expect(await storedWeights(id)).toEqual([100])
+  })
+})
+
+describe('a double tap on "Delete set" in the question', () => {
+  it.each(['Delete set 2', 'Confirm set 2', 'Undo set 1'])('does not press %s', async (behind) => {
+    const id = await squatSets([90, 5, true], [100, 5, true], [105, 5, false])
+    renderWorkout(id)
+    fireEvent.click(await findButton('Delete set 2'))
+    await readDialog()
+    const time = performance.now()
+
+    tapAt(button('Delete set'), { time })
+    await waitFor(async () => expect(await storedWeights(id)).toEqual([90, 105]))
+    await findButton('Confirm set 2')
+    tapAt(button(behind), { time: time + 300 })
+
+    await act(() => storedSets(id))
+    expect(await storedSets(id)).toMatchObject([{ done: true }, { done: false }])
+    expect(question()).not.toBeInTheDocument()
+  })
+})
+
+describe('a double tap on "Finish workout"', () => {
+  it('does not press anything on the next screen', async () => {
+    const id = await squatSets([100, 5, true])
+    renderWorkout(id)
+
+    tapAt(await findButton('Finish workout'), { time: 1000 })
+    const next = await screen.findByText('Today screen')
+
+    expect(tapAt(next, { time: 1300 })).toBe(false)
+    expect(tapAt(next, { time: 1900 })).toBe(true)
   })
 })
 

@@ -7,7 +7,10 @@ interface Tap {
   time: number
 }
 
-/** A click from a finger, at a place and time. fireEvent.click alone is like the keyboard's. */
+/**
+ * A click from a finger, at a place and time. fireEvent.click alone is like the keyboard's.
+ * Returns whether the click was let through.
+ */
 export function tapAt(element: HTMLElement, { x = 300, y = 200, time }: Tap) {
   const click = new MouseEvent('click', {
     bubbles: true,
@@ -17,7 +20,7 @@ export function tapAt(element: HTMLElement, { x = 300, y = 200, time }: Tap) {
     clientY: y,
   })
   Object.defineProperty(click, 'timeStamp', { value: time })
-  fireEvent(element, click)
+  return fireEvent(element, click)
 }
 
 /** Longer than two taps can be apart and still count as a double tap. */

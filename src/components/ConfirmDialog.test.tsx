@@ -2,15 +2,19 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useState } from 'react'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { ConfirmProvider } from './ConfirmDialog.tsx'
+import { AppProviders } from './AppProviders.tsx'
 import { readDialog } from '../test/dialog.ts'
+import { pause, tapAt } from '../test/tap.ts'
 import { useConfirm, type Confirm, type ConfirmOptions } from './useConfirm.ts'
 
 let confirm: Confirm
 /** Every answer, in the order it arrived. */
 let answers: [string, boolean][]
+/** How often the button behind the dialog was pressed. */
+let pressed: number
 
 beforeEach(() => {
+  pressed = 0
   answers = []
 })
 
@@ -49,6 +53,9 @@ function Asker() {
           Ask and go
         </button>
       )}
+      <button type="button" onClick={() => (pressed += 1)}>
+        Behind
+      </button>
       <input aria-label="Other" />
     </>
   )
@@ -56,9 +63,9 @@ function Asker() {
 
 function renderAsker() {
   const tree = (shown: boolean) => (
-    <ConfirmProvider>
+    <AppProviders>
       {shown ? <Asker /> : <h1 tabIndex={-1}>Another screen</h1>}
-    </ConfirmProvider>
+    </AppProviders>
   )
   const view = render(tree(true))
   return { ...view, leave: () => view.rerender(tree(false)), user: userEvent.setup() }
@@ -309,5 +316,75 @@ describe('a question that has only just appeared', () => {
     // False when the key press is stopped, which also stops the click it would make.
     expect(fireEvent.keyDown(button(name), { key: 'Enter', repeat: true })).toBe(false)
     expect(fireEvent.keyDown(button(name), { key: 'Enter' })).toBe(true)
+  })
+})
+
+describe('the tap that answers', () => {
+  /** Answers with a tap, and returns when that was. */
+  async function answerWith(name: string) {
+    renderAsker()
+    fireEvent.click(button('Ask'))
+    await readDialog()
+    const time = performance.now()
+    tapAt(button(name), { time })
+    expect(dialog()).not.toBeInTheDocument()
+    return time
+  }
+
+  const cases = ['Delete workout', 'Cancel'].flatMap((name) =>
+    [120, 300, 499].map((gap) => [name, gap] as const),
+  )
+  it.each(cases)('on %s does not press what is behind when repeated %d ms later', async (name, gap) => {
+    const time = await answerWith(name)
+
+    tapAt(button('Behind'), { x: 320, y: 210, time: time + gap })
+
+    expect(pressed).toBe(0)
+  })
+
+  it('still counts when it is repeated more than once', async () => {
+    const time = await answerWith('Cancel')
+
+    tapAt(button('Behind'), { time: time + 300 })
+    tapAt(button('Behind'), { time: time + 600 })
+
+    expect(pressed).toBe(0)
+  })
+
+  it.each([
+    ['a tap elsewhere at once', { y: 245 }, 100],
+    ['a tap at the same place later', {}, 500],
+  ])('leaves %s alone', async (_, place, gap) => {
+    const time = await answerWith('Delete workout')
+
+    tapAt(button('Behind'), { ...place, time: time + gap })
+
+    expect(pressed).toBe(1)
+  })
+
+  it('leaves the keyboard alone', async () => {
+    await answerWith('Delete workout')
+
+    // A click without a pointer, as Enter makes.
+    fireEvent.click(button('Behind'))
+
+    expect(pressed).toBe(1)
+  })
+
+  it('does not focus a field behind when repeated, but a later tap does', async () => {
+    renderAsker()
+    fireEvent.click(button('Ask'))
+    await readDialog()
+    const tap = (target: HTMLElement) =>
+      userEvent.pointer({ keys: '[MouseLeft]', target, coords: { clientX: 300, clientY: 200 } })
+    const field = screen.getByRole('textbox', { name: 'Other', hidden: true })
+
+    await tap(button('Cancel'))
+    await tap(field)
+    expect(field).not.toHaveFocus()
+
+    await pause()
+    await tap(field)
+    expect(field).toHaveFocus()
   })
 })

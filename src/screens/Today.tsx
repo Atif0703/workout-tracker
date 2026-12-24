@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { useFinishWorkout } from '../components/useFinishWorkout.ts'
+import { useIgnoreDoubleTap } from '../components/useIgnoreDoubleTap.ts'
 import { useLocalDay } from '../components/useLocalDay.ts'
 import { WorkoutSummary } from '../components/WorkoutSummary.tsx'
 import * as repo from '../db/repo.ts'
@@ -28,6 +29,7 @@ export function Today() {
   const data = useRead(loadToday)
   const navigate = useNavigate()
   const finishWorkout = useFinishWorkout()
+  const ignoreDoubleTap = useIgnoreDoubleTap()
   const today = useLocalDay()
   const [error, setError] = useState<string | null>(null)
   // Set at once, unlike state, so a double tap can't finish, or ask, twice.
@@ -83,7 +85,10 @@ export function Today() {
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => void finishAndStart(active)}
+                  onClick={(event) => {
+                    ignoreDoubleTap(event.nativeEvent)
+                    void finishAndStart(active)
+                  }}
                 >
                   Finish it and start a new one
                 </Button>
