@@ -9,7 +9,7 @@ A small app for logging sets and reps at the gym, one-handed on a phone.
 
 ## Run, test and build
 
-You need [Node.js](https://nodejs.org) 22.13 or newer.
+You need [Node.js](https://nodejs.org) 22 (22.13 or later), 24, or 26 and newer.
 
 ```bash
 npm install
