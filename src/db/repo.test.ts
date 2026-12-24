@@ -380,6 +380,22 @@ describe('removing sets between other exercises', () => {
   })
 })
 
+describe('a workout that does not exist', () => {
+  it('rejects adding a set and stores nothing', async () => {
+    const squat = await exerciseId('Squat')
+
+    await expect(repo.addSet(9999, squat)).rejects.toThrow('Workout not found')
+    expect(await db.sets.count()).toBe(0)
+  })
+
+  it('rejects adding an exercise and stores nothing', async () => {
+    const squat = await exerciseId('Squat')
+
+    await expect(repo.addExerciseToWorkout(9999, squat)).rejects.toThrow('Workout not found')
+    expect(await db.sets.count()).toBe(0)
+  })
+})
+
 describe('adding an exercise to a workout', () => {
   it('adds one blank set when there is no history', async () => {
     const squat = await exerciseId('Squat')

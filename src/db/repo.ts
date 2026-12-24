@@ -98,9 +98,15 @@ function appendSets(
 
 const BLANK_SET: NewSet = { weightKg: 0, reps: 0 }
 
+/** Must run inside a transaction on db.workouts. */
+async function requireWorkout(id: number): Promise<void> {
+  if (!(await getWorkout(id))) throw new Error('Workout not found')
+}
+
 /** Adds the exercise with the sets of its last session, unless it is already in the workout. */
 export function addExerciseToWorkout(workoutId: number, exerciseId: number): Promise<void> {
   return db.transaction('rw', db.workouts, db.sets, async () => {
+    await requireWorkout(workoutId)
     const workoutSets = await getWorkoutSets(workoutId)
     if (workoutSets.some((set) => set.exerciseId === exerciseId)) return
 
@@ -111,7 +117,8 @@ export function addExerciseToWorkout(workoutId: number, exerciseId: number): Pro
 
 /** Adds a copy of the exercise's previous set in this workout, or a blank one. */
 export function addSet(workoutId: number, exerciseId: number): Promise<number> {
-  return db.transaction('rw', db.sets, async () => {
+  return db.transaction('rw', db.workouts, db.sets, async () => {
+    await requireWorkout(workoutId)
     const workoutSets = await getWorkoutSets(workoutId)
     const previous = workoutSets.findLast((set) => set.exerciseId === exerciseId)
     return appendSets(workoutSets, workoutId, exerciseId, [previous ?? BLANK_SET])

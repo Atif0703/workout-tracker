@@ -1,5 +1,6 @@
 // Plain digits with at most one decimal separator: no sign, exponent, hex or grouping.
-const WEIGHT = /^(\d+([.,]\d*)?|[.,]\d+)$/
+// At most 2 decimal places, so a grouped "1,000" is not read as 1.
+const WEIGHT = /^(\d+([.,]\d{0,2})?|[.,]\d{1,2})$/
 const WHOLE_NUMBER = /^\d+$/
 
 /**

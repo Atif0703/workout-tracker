@@ -10,6 +10,8 @@ describe('parseSet', () => {
     [' 60 ', ' 8 ', 60, 8],
     ['.5', '1', 0.5, 1],
     ['60.', '1', 60, 1],
+    ['62.25', '8', 62.25, 8],
+    ['.25', '8', 0.25, 8],
   ])('accepts weight %j and reps %j', (weight, reps, expectedWeight, expectedReps) => {
     expect(parseSet(weight, reps)).toEqual({ weight: expectedWeight, reps: expectedReps })
   })
@@ -25,6 +27,9 @@ describe('parseSet', () => {
     'Infinity',
     '1e3',
     '0x10',
+    '1,000',
+    '62.125',
+    '.125',
     '1,000.5',
     '1.000,5',
     '1 000',
