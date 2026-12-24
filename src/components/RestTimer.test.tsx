@@ -6,6 +6,7 @@ const START = 1_000_000
 const onDismiss = vi.fn()
 
 beforeEach(() => {
+  onDismiss.mockReset()
   vi.useFakeTimers()
   vi.setSystemTime(START)
 })

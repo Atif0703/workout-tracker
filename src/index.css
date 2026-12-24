@@ -365,7 +365,11 @@ main > .back {
   margin: 0 0 8px;
 }
 
-/* Fixed, so the page doesn't jump when the chart arrives. */
+/* Both fixed, so the page doesn't jump when the chart arrives. */
+.chart-readout {
+  min-height: 1.5em;
+}
+
 .chart-plot {
   height: 220px;
   margin-bottom: 8px;

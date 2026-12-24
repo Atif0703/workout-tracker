@@ -40,7 +40,14 @@ export function ProgressChart({ series: { metric, points }, unit }: Props) {
       {metric === 'e1rm' && (
         <p className="muted">An estimate of the heaviest weight you could lift once.</p>
       )}
-      <Suspense fallback={<div className="chart-plot" />}>
+      <Suspense
+        fallback={
+          <>
+            <p className="chart-readout" />
+            <div className="chart-plot" />
+          </>
+        }
+      >
         <ProgressPlot points={shown} />
       </Suspense>
       <p>

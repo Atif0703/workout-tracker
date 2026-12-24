@@ -13,6 +13,8 @@ import { dateAxis, valueAxis } from '../lib/chart.ts'
 const HEIGHT = 220
 // With more points than this, a full outline around each would hide the line.
 const DENSE = 20
+// The radius of the area around a point that counts as tapping it.
+const HIT_RADIUS = 12
 // Constants, because a new object or function on an axis makes Recharts draw the points anew.
 const MARGIN = { top: 8, right: 4, bottom: 0, left: 0 }
 const DATE_PADDING = { left: 8, right: 8 }
@@ -26,19 +28,22 @@ interface Point {
   text: string
 }
 
-/** The index of the point closest to where the chart was tapped, by date first. */
-function nearestPoint(event: MouseEvent<HTMLElement>): number {
+/**
+ * The index of the point that was tapped. On or near points that is the closest one;
+ * elsewhere on the chart it is the closest by date, then by height.
+ */
+function tappedPoint(event: MouseEvent<HTMLElement>): number {
   const box = event.currentTarget.getBoundingClientRect()
-  const distances = [...event.currentTarget.querySelectorAll('.chart-dot')].map((dot) => ({
-    x: Math.abs(Number(dot.getAttribute('cx')) - (event.clientX - box.left)),
-    y: Math.abs(Number(dot.getAttribute('cy')) - (event.clientY - box.top)),
-  }))
-  let nearest = 0
-  distances.forEach(({ x, y }, index) => {
-    const best = distances[nearest]
-    if (x < best.x || (x === best.x && y < best.y)) nearest = index
+  const offsets = [...event.currentTarget.querySelectorAll('.chart-dot')].map((dot, index) => {
+    const x = Math.abs(Number(dot.getAttribute('cx')) - (event.clientX - box.left))
+    const y = Math.abs(Number(dot.getAttribute('cy')) - (event.clientY - box.top))
+    return { index, x, y, distance: Math.hypot(x, y) }
   })
-  return nearest
+  const touched = offsets.filter((offset) => offset.distance <= HIT_RADIUS)
+  const [nearest] = touched.length
+    ? touched.sort((a, b) => a.distance - b.distance)
+    : offsets.sort((a, b) => a.x - b.x || a.y - b.y)
+  return nearest.index
 }
 
 export function ProgressPlot({ points }: { points: Point[] }) {
@@ -51,18 +56,23 @@ export function ProgressPlot({ points }: { points: Point[] }) {
   const dates = useMemo(() => dateAxis(points.map((point) => point.date)), [points])
   const values = useMemo(() => valueAxis(points.map((point) => point.value)), [points])
   const dateTick = useCallback(
-    ({ x, y, payload }: XAxisTickContentProps) => {
-      const [start, end] = dates.domain
-      // Labels at the ends grow inwards, so none is cut off.
-      const anchor = payload.value === start ? 'start' : payload.value === end ? 'end' : 'middle'
-      return (
-        <text x={x} y={y} dy="0.71em" textAnchor={anchor}>
-          {dates.label(payload.value)}
-        </text>
-      )
-    },
+    ({ x, y, payload }: XAxisTickContentProps) => (
+      <text x={x} y={y} dy="0.71em" textAnchor={dates.anchor(payload.value)}>
+        {dates.label(payload.value)}
+      </text>
+    ),
     [dates],
   )
+
+  const dot = (container: Element, index: number) =>
+    container.querySelector<SVGGElement>(`[data-index="${index}"]`)
+
+  function select(event: MouseEvent<HTMLElement>) {
+    const index = tappedPoint(event)
+    setSelected(index)
+    // A tap focuses whichever hit area is on top, so focus is moved to the chosen point.
+    dot(event.currentTarget, index)?.focus({ preventScroll: true })
+  }
 
   function move(event: KeyboardEvent<SVGGElement>, index: number) {
     const target = {
@@ -73,9 +83,8 @@ export function ProgressPlot({ points }: { points: Point[] }) {
     }[event.key]
     if (target === undefined) return
     event.preventDefault()
-    event.currentTarget.ownerSVGElement
-      ?.querySelector<SVGGElement>(`[data-index="${target}"]`)
-      ?.focus()
+    const svg = event.currentTarget.ownerSVGElement
+    if (svg) dot(svg, target)?.focus()
   }
 
   return (
@@ -93,7 +102,7 @@ export function ProgressPlot({ points }: { points: Point[] }) {
         className={dense ? 'chart-plot dense' : 'chart-plot'}
         role="group"
         aria-label="Progress chart"
-        onClick={(event) => setSelected(nearestPoint(event))}
+        onClick={select}
       >
         <ResponsiveContainer height={HEIGHT}>
           <LineChart
@@ -138,7 +147,7 @@ export function ProgressPlot({ points }: { points: Point[] }) {
                   onFocus={() => setSelected(index)}
                   onKeyDown={(event) => move(event, index)}
                 >
-                  <circle cx={cx} cy={cy} r={12} fill="transparent" />
+                  <circle cx={cx} cy={cy} r={HIT_RADIUS} fill="transparent" />
                   <circle className="chart-dot" cx={cx} cy={cy} r={index === selected ? 7 : dense ? 4.5 : 5} />
                 </g>
               )}

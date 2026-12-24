@@ -1,4 +1,9 @@
 const DAY = 24 * 60 * 60 * 1000
+// Sizes on a 375px phone, in pixels: the time axis, and a date label on it.
+const AXIS_WIDTH = 280
+const LABEL_WIDTH = 48
+const LABEL_WIDTH_WITH_YEAR = 76
+const LABEL_GAP = 8
 
 /** The smallest of 1, 2, 5, 10, 20, 50… that is at least `size`. */
 function roundStep(size: number): number {
@@ -27,15 +32,18 @@ export function valueAxis(values: number[]): { domain: [number, number]; ticks: 
 
 /**
  * The time axis for session dates, oldest first: at most three ticks, so their
- * labels fit a phone, never two for the same day.
+ * labels fit a phone, never two for the same day or too close to read.
  */
 export function dateAxis(dates: number[]): {
   domain: [number, number]
   ticks: number[]
   label: (time: number) => string
+  /** Which way a tick's label grows, so that none is cut off at an edge. */
+  anchor: (time: number) => 'start' | 'middle' | 'end'
 } {
   const first = dates[0]
   const last = dates[dates.length - 1]
+  const middle = (first + last) / 2
   const crossesYears = new Date(first).getFullYear() !== new Date(last).getFullYear()
   const label = (time: number) =>
     new Date(time).toLocaleDateString(undefined, {
@@ -43,13 +51,23 @@ export function dateAxis(dates: number[]): {
       month: 'short',
       year: crossesYears ? 'numeric' : undefined,
     })
+  const labelWidth = crossesYears ? LABEL_WIDTH_WITH_YEAR : LABEL_WIDTH
 
-  const middle = (first + last) / 2
+  // Less than two days of data is shown in a two-day window, so that hours don't look like weeks.
+  const short = last - first < 2 * DAY
+  const domain: [number, number] = short ? [middle - DAY, middle + DAY] : [first, last]
+  const pixels = (time: number) => (time / (domain[1] - domain[0])) * AXIS_WIDTH
 
-  // A day or less of data is shown in a two-day window, so that hours don't look like weeks.
-  if (last - first < 2 * DAY) {
-    const ticks = label(first) === label(last) ? [middle] : [first, last]
-    return { domain: [middle - DAY, middle + DAY], ticks, label }
+  function anchor(time: number) {
+    if (pixels(time - domain[0]) < labelWidth / 2) return 'start'
+    if (pixels(domain[1] - time) < labelWidth / 2) return 'end'
+    return 'middle'
   }
-  return { domain: [first, last], ticks: [first, middle, last], label }
+
+  let ticks = [first, middle, last]
+  if (short) {
+    const roomForTwo = label(first) !== label(last) && pixels(last - first) >= labelWidth + LABEL_GAP
+    ticks = roomForTwo ? [first, last] : [middle]
+  }
+  return { domain, ticks, label, anchor }
 }

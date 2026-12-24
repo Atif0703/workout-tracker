@@ -58,28 +58,51 @@ describe('dateAxis', () => {
     expect(axis.domain).toEqual([only - DAY, only + DAY])
     expect(axis.ticks).toEqual([only])
     expect(axis.label(only)).toBe(show(only))
+    expect(axis.anchor(only)).toBe('middle')
   })
 
-  it('labels the ends and the middle of the real time span', () => {
+  it('labels the ends and the middle of the real time span, growing inwards', () => {
     const [first, last] = [day(2026, 8, 1), day(2026, 8, 21)]
     const axis = dateAxis([first, day(2026, 8, 2), last])
 
     expect(axis.domain).toEqual([first, last])
     expect(axis.ticks).toEqual([first, (first + last) / 2, last])
     expect(axis.label(first)).toBe(show(first))
+    expect(axis.ticks.map(axis.anchor)).toEqual(['start', 'middle', 'end'])
   })
 
   it('keeps sessions hours apart close together, under one date', () => {
-    const [morning, evening] = [day(2026, 11, 3, 8), day(2026, 11, 3, 18)]
+    const [morning, evening] = [day(2026, 11, 3, 8), day(2026, 11, 3, 22)]
     const { domain, ticks } = dateAxis([morning, evening])
 
     expect(domain[1] - domain[0]).toBe(2 * DAY)
     expect(ticks).toEqual([(morning + evening) / 2])
   })
 
-  it('labels both of two neighbouring days', () => {
+  it('labels both of two neighbouring days when there is room', () => {
     const [first, last] = [day(2026, 11, 3), day(2026, 11, 4)]
     expect(dateAxis([first, last]).ticks).toEqual([first, last])
+  })
+
+  it('uses one label for sessions either side of midnight', () => {
+    const [first, last] = [day(2026, 11, 3, 23), day(2026, 11, 4, 1)]
+    expect(dateAxis([first, last]).ticks).toEqual([(first + last) / 2])
+  })
+
+  it('grows labels near the edges inwards, as with sessions 47 hours apart', () => {
+    const [first, last] = [day(2026, 11, 3, 9), day(2026, 11, 5, 8)]
+    const axis = dateAxis([first, last])
+
+    expect(axis.ticks).toEqual([first, last])
+    expect(axis.ticks.map(axis.anchor)).toEqual(['start', 'end'])
+  })
+
+  it('uses one label over New Year when two with years would touch', () => {
+    const [first, last] = [day(2025, 11, 31, 20), day(2026, 0, 1, 8)]
+    const axis = dateAxis([first, last])
+
+    expect(axis.ticks).toEqual([(first + last) / 2])
+    expect(axis.label(axis.ticks[0])).toBe(show(axis.ticks[0], true))
   })
 
   it('shows the year when the sessions cross into another one', () => {

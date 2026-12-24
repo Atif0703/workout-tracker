@@ -77,6 +77,62 @@ describe('ProgressChart', () => {
     expect(point).toHaveAccessibleName(`${label(at(11, 3))}: 167.6 lb`)
   })
 
+  /** The value at a point's height, read off the value axis. */
+  function plottedValue(container: HTMLElement, point: HTMLElement) {
+    const [low, high] = [...container.querySelectorAll('svg text')]
+      .filter((text) => /^\d+$/.test(text.textContent))
+      .map((text) => ({ value: Number(text.textContent), y: Number(text.getAttribute('y')) }))
+    return low.value + ((y(point) - low.y) / (high.y - low.y)) * (high.value - low.value)
+  }
+
+  it('plots pounds at their height on the axis, higher values higher', async () => {
+    const { container } = renderChart(
+      [
+        [at(11, 1), 100],
+        [at(11, 8), 110],
+      ],
+      {},
+      'lb',
+    )
+    const [first, second] = await findPoints()
+    await waitFor(() => expect(container.querySelector('svg')).toHaveTextContent(label(at(11, 1))))
+
+    expect(plottedValue(container, first)).toBeCloseTo(220.5, 0)
+    expect(plottedValue(container, second)).toBeCloseTo(242.5, 0)
+    expect(y(second)).toBeLessThan(y(first))
+  })
+
+  it('selects the point that is tapped, even a few hours from another', async () => {
+    const user = userEvent.setup()
+    const morning = new Date(2026, 9, 3, 8).getTime()
+    const evening = new Date(2026, 9, 3, 18).getTime()
+    const others: [number, number][] = Array.from({ length: 10 }, (_, month) => [
+      at(month, 1, 2026),
+      80,
+    ])
+    const series = [...others, [morning, 80], [evening, 95]] as [number, number][]
+    renderChart(series.toSorted(([a], [b]) => a - b))
+    const points = await findPoints()
+    const lower = points.find((point) => point.getAttribute('aria-label')!.endsWith('8:00 AM: 80 kg'))!
+    const upper = points.find((point) => point.getAttribute('aria-label')!.endsWith('6:00 PM: 95 kg'))!
+    expect(x(upper) - x(lower)).toBeLessThan(2)
+
+    // A finger lands a little off centre, and on whichever hit area is on top.
+    for (const [point, offset] of [
+      [lower, 2],
+      [upper, -2],
+    ] as const) {
+      await user.pointer({
+        keys: '[MouseLeft]',
+        target: points[points.length - 1].querySelector('circle')!,
+        coords: { clientX: x(point) + offset, clientY: y(point) + offset },
+      })
+
+      expect(screen.getByRole('status')).toHaveTextContent(point.getAttribute('aria-label')!)
+      expect(point).toHaveFocus()
+    }
+  })
+
   it('draws a single session as one visible point', async () => {
     renderChart([[at(11, 3), 80]])
 
