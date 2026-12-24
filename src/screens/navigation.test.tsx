@@ -152,7 +152,9 @@ describe('Back on an exercise page', () => {
 
     await user.click(screen.getByRole('button', { name: 'Back' }))
 
-    expect(await heading('Workout')).toBeInTheDocument()
+    // Not the heading alone: the loading screen's is replaced once the data arrives.
+    expect(await findButton('Add exercise')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Workout' })).toBeInTheDocument()
   })
 
   it('returns to the Exercises list it was opened from', async () => {
