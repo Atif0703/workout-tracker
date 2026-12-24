@@ -1,4 +1,3 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
@@ -7,6 +6,7 @@ import { Button } from '../components/ui/button.tsx'
 import { useConfirm } from '../components/useConfirm.ts'
 import { WorkoutSummary } from '../components/WorkoutSummary.tsx'
 import * as repo from '../db/repo.ts'
+import { useRead } from '../db/useRead.ts'
 import { focusTitle } from '../lib/focus.ts'
 import { dateLabels } from '../lib/format.ts'
 
@@ -17,7 +17,7 @@ async function loadHistory() {
 }
 
 export function History() {
-  const data = useLiveQuery(loadHistory)
+  const data = useRead(loadHistory)
   const [failed, setFailed] = useState(false)
   const confirm = useConfirm()
   const links = useRef(new Map<number, HTMLAnchorElement>())

@@ -2,6 +2,24 @@ import type { toCsv } from '../lib/csv.ts'
 import type { Exercise, Session, SetEntry, Unit, Workout } from '../types.ts'
 import { db } from './db.ts'
 
+/** The database could not be read, or not even opened. */
+export class ReadError extends Error {
+  readonly wasOpen = db.isOpen()
+
+  constructor(cause: unknown) {
+    super('The database could not be read', { cause })
+  }
+}
+
+/** Does nothing if it is open. Rejects with a ReadError. */
+export async function openDatabase(): Promise<void> {
+  try {
+    await db.open()
+  } catch (error) {
+    throw new ReadError(error)
+  }
+}
+
 // IndexedDB can't index null, so unfinished workouts are found by filtering.
 const isFinished = (workout: Workout) => workout.finishedAt !== null
 

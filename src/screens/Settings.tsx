@@ -1,9 +1,9 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
 import * as repo from '../db/repo.ts'
+import { useRead } from '../db/useRead.ts'
 import { toCsv } from '../lib/csv.ts'
 import { localDay } from '../lib/format.ts'
 import { saveFile } from '../lib/saveFile.ts'
@@ -17,11 +17,11 @@ const BYTE_ORDER_MARK = '\uFEFF'
 const loadRows = () => repo.exportRows().catch(() => null)
 
 export function Settings() {
-  const unit = useLiveQuery(repo.getUnit)
+  const unit = useRead(repo.getUnit)
   // Read ahead of the tap: iOS only allows sharing straight from one.
   // Counts the reads that failed, so that the next tap has a fresh one.
   const [failedReads, setFailedReads] = useState(0)
-  const rows = useLiveQuery(loadRows, [failedReads])
+  const rows = useRead(loadRows, [failedReads])
   const [error, setError] = useState<string | null>(null)
   const [nothing, setNothing] = useState(false)
 

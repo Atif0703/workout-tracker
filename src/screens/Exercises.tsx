@@ -1,4 +1,3 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { ChevronRight } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router'
@@ -6,10 +5,11 @@ import { ExerciseSearch } from '../components/ExerciseSearch.tsx'
 import { NewExerciseForm } from '../components/NewExerciseForm.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import * as repo from '../db/repo.ts'
+import { useRead } from '../db/useRead.ts'
 import { filterByName } from '../lib/names.ts'
 
 export function Exercises() {
-  const exercises = useLiveQuery(repo.listExercises)
+  const exercises = useRead(repo.listExercises)
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState(false)
   const [addedId, setAddedId] = useState<number | null>(null)

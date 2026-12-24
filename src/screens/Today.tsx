@@ -1,4 +1,3 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { Play } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -6,6 +5,7 @@ import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { WorkoutSummary } from '../components/WorkoutSummary.tsx'
 import * as repo from '../db/repo.ts'
+import { useRead } from '../db/useRead.ts'
 
 async function loadToday() {
   const [active, [last], exercises] = await Promise.all([
@@ -28,7 +28,7 @@ const formatDate = (time: number) =>
   })
 
 export function Today() {
-  const data = useLiveQuery(loadToday)
+  const data = useRead(loadToday)
   const navigate = useNavigate()
   const [failed, setFailed] = useState(false)
 

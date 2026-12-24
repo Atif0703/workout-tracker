@@ -1,4 +1,3 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { ChevronRight, Plus } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -13,6 +12,7 @@ import { Button } from '../components/ui/button.tsx'
 import { useConfirm } from '../components/useConfirm.ts'
 import { useGoBack } from '../components/useGoBack.ts'
 import * as repo from '../db/repo.ts'
+import { useRead } from '../db/useRead.ts'
 import { dateLabels } from '../lib/format.ts'
 import { normalizeName } from '../lib/names.ts'
 import { clearRest, getRestStart, startRest } from '../lib/restTimers.ts'
@@ -53,7 +53,7 @@ function groupByExercise(sets: SetEntry[]) {
 }
 
 function WorkoutScreen({ id }: { id: number }) {
-  const data = useLiveQuery(() => loadWorkout(id), [id])
+  const data = useRead(() => loadWorkout(id), [id])
   const navigate = useNavigate()
   const [picking, setPicking] = useState(false)
   // Set while this screen is deleting its own workout.

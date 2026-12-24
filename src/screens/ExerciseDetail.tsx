@@ -1,10 +1,10 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useParams } from 'react-router'
 import { BackButton } from '../components/BackButton.tsx'
 import { ProgressChart } from '../components/ProgressChart.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
 import * as repo from '../db/repo.ts'
+import { useRead } from '../db/useRead.ts'
 import { dateLabels, formatSets } from '../lib/format.ts'
 import { progressSeries } from '../lib/stats.ts'
 
@@ -27,7 +27,7 @@ export function ExerciseDetail() {
 }
 
 function ExerciseScreen({ id }: { id: number }) {
-  const data = useLiveQuery(() => loadExercise(id), [id])
+  const data = useRead(() => loadExercise(id), [id])
 
   const back = <BackButton fallback="/exercises" />
 
