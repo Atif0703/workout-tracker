@@ -5,6 +5,7 @@ import { ExercisePicker } from '../components/ExercisePicker.tsx'
 import { RestTimer } from '../components/RestTimer.tsx'
 import { SetRow } from '../components/SetRow.tsx'
 import * as repo from '../db/repo.ts'
+import { normalizeName } from '../lib/names.ts'
 import type { SetEntry } from '../types.ts'
 
 const REST_SECONDS = 90
@@ -89,8 +90,9 @@ function WorkoutScreen({ id }: { id: number }) {
 
   // Kept so that a retry after a failure doesn't try to create the same exercise again.
   async function createExercise(name: string) {
-    if (created.current?.name !== name) {
-      created.current = { name, id: await repo.addExercise(name) }
+    const key = normalizeName(name)
+    if (created.current?.name !== key) {
+      created.current = { name: key, id: await repo.addExercise(name) }
     }
     await repo.addExerciseToWorkout(id, created.current.id)
     created.current = null
@@ -120,7 +122,9 @@ function WorkoutScreen({ id }: { id: number }) {
 
       {groups.map(([exerciseId, exerciseSets]) => (
         <section key={exerciseId} className="exercise" aria-labelledby={`exercise-${exerciseId}`}>
-          <h2 id={`exercise-${exerciseId}`}>{names.get(exerciseId)}</h2>
+          <h2 id={`exercise-${exerciseId}`}>
+            <Link to={`/exercises/${exerciseId}`}>{names.get(exerciseId)}</Link>
+          </h2>
           <div className="set-row set-header" aria-hidden="true">
             <span>Set</span>
             <span>{unit}</span>
@@ -163,6 +167,7 @@ function WorkoutScreen({ id }: { id: number }) {
       {picking ? (
         <ExercisePicker
           exercises={exercises.filter((exercise) => !added.has(exercise.id))}
+          added={exercises.filter((exercise) => added.has(exercise.id))}
           onPick={(exerciseId) => {
             setPicking(false)
             void attempt([`add-exercise:${exerciseId}`], () =>

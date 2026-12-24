@@ -11,6 +11,7 @@
   --color-success: #15803d;
   --color-danger: #b91c1c;
   --color-input-border: #85858f;
+  --color-chart: #1d4ed8;
 
   --tap-target: 44px;
   --nav-height: 56px;
@@ -35,6 +36,7 @@
     --color-success: #4ade80;
     --color-danger: #f87171;
     --color-input-border: #6b6b75;
+    --color-chart: #5b8cff;
   }
 }
 
@@ -265,16 +267,16 @@ ul {
   gap: 8px;
 }
 
-.picker-search {
+.exercise-search {
   display: flex;
   gap: 8px;
 }
 
-.picker-search input {
+.exercise-search input {
   flex: 1;
 }
 
-.picker-search .new-exercise {
+.exercise-search .new-exercise {
   padding: 0;
   font-size: 1.75rem;
   line-height: 1;
@@ -304,12 +306,122 @@ ul {
   flex: 1;
 }
 
+.exercise h2 a {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--tap-target);
+  min-height: var(--tap-target);
+}
+
 .picker li button {
   width: 100%;
   border-width: 0 0 1px;
   border-radius: 0;
   background: transparent;
   text-align: left;
+}
+
+.exercises,
+.exercise-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+.exercises h1,
+.exercise-detail h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.exercises li a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--tap-target);
+  padding: 0 12px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+
+.progress p {
+  margin: 0 0 8px;
+}
+
+/* Fixed, so the page doesn't jump when the chart arrives. */
+.chart-plot {
+  height: 220px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.chart-plot text {
+  fill: var(--color-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-plot .recharts-cartesian-grid line,
+.chart-plot .recharts-cartesian-axis-line {
+  stroke: var(--color-border);
+}
+
+/* The ring in the background colour keeps neighbouring points apart. */
+.chart-dot {
+  fill: var(--color-chart);
+  stroke: var(--color-bg);
+  stroke-width: 2px;
+}
+
+.chart-plot.dense .chart-dot {
+  stroke-width: 1px;
+}
+
+.chart-point:focus {
+  outline: none;
+}
+
+.chart-point:focus-visible .chart-dot {
+  stroke: var(--color-text);
+}
+
+.progress summary {
+  min-height: var(--tap-target);
+  line-height: var(--tap-target);
+  cursor: pointer;
+}
+
+.progress table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress th,
+.progress td {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+}
+
+.progress th:last-child,
+.progress td:last-child {
+  text-align: right;
+}
+
+.sessions li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .dock {

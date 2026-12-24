@@ -1,0 +1,55 @@
+const DAY = 24 * 60 * 60 * 1000
+
+/** The smallest of 1, 2, 5, 10, 20, 50… that is at least `size`. */
+function roundStep(size: number): number {
+  const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(size)))
+  return [1, 2, 5, 10].find((factor) => factor * magnitude >= size)! * magnitude
+}
+
+/**
+ * The value axis. It need not start at zero, but spans at least a fifth of the
+ * largest value (and at least 4), so a tiny change doesn't look like a big one.
+ */
+export function valueAxis(values: number[]): { domain: [number, number]; ticks: number[] } {
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const span = Math.max(max - min, max * 0.2, 4)
+  const middle = (min + max) / 2
+  const low = Math.max(0, middle - span * 0.65)
+  const high = middle + span * 0.65
+
+  const step = roundStep((high - low) / 4)
+  const first = Math.floor(low / step)
+  const last = Math.ceil(high / step)
+  const ticks = Array.from({ length: last - first + 1 }, (_, index) => (first + index) * step)
+  return { domain: [first * step, last * step], ticks }
+}
+
+/**
+ * The time axis for session dates, oldest first: at most three ticks, so their
+ * labels fit a phone, never two for the same day.
+ */
+export function dateAxis(dates: number[]): {
+  domain: [number, number]
+  ticks: number[]
+  label: (time: number) => string
+} {
+  const first = dates[0]
+  const last = dates[dates.length - 1]
+  const crossesYears = new Date(first).getFullYear() !== new Date(last).getFullYear()
+  const label = (time: number) =>
+    new Date(time).toLocaleDateString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: crossesYears ? 'numeric' : undefined,
+    })
+
+  const middle = (first + last) / 2
+
+  // A day or less of data is shown in a two-day window, so that hours don't look like weeks.
+  if (last - first < 2 * DAY) {
+    const ticks = label(first) === label(last) ? [middle] : [first, last]
+    return { domain: [middle - DAY, middle + DAY], ticks, label }
+  }
+  return { domain: [first, last], ticks: [first, middle, last], label }
+}

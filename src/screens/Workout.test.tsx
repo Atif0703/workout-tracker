@@ -687,6 +687,25 @@ describe('creating an exercise', () => {
     expect(screen.queryByRole('button', { name: /^Add "/ })).not.toBeInTheDocument()
   })
 
+  it('can be retried with the name respaced and recased', async () => {
+    const { id, user } = await openPicker('Sled')
+    await user.click(button('New exercise'))
+    const fail = () => {
+      throw new Error('disk full')
+    }
+    db.sets.hook('creating', fail)
+    await user.click(button('Save'))
+    await screen.findByRole('alert')
+    db.sets.hook('creating').unsubscribe(fail)
+
+    await user.clear(nameField())
+    await user.type(nameField(), ' sLED {Enter}')
+
+    await screen.findByRole('region', { name: 'Sled' })
+    expect(await custom()).toHaveLength(1)
+    expect(await storedSets(id)).toHaveLength(1)
+  })
+
   it('can be retried when adding it to the workout fails', async () => {
     const { id, user } = await openPicker('Sled')
     await user.click(button('New exercise'))
@@ -705,5 +724,58 @@ describe('creating an exercise', () => {
     await screen.findByRole('region', { name: 'Sled' })
     expect(await custom()).toHaveLength(1)
     expect(await storedSets(id)).toHaveLength(1)
+  })
+})
+
+describe('searching for an exercise already in the workout', () => {
+  async function searchWith(added: string[], search: string) {
+    const id = await workoutWith(...added)
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await user.click(await findButton('Add exercise'))
+    await user.type(screen.getByRole('searchbox'), search)
+  }
+
+  const addOffer = () => screen.queryByRole('button', { name: /^Add "/ })
+  const already = () => screen.queryByText('Already in this workout')
+
+  it('says so instead of offering a duplicate', async () => {
+    await searchWith(['Squat', 'Front Squat'], ' sQUAT ')
+
+    expect(already()).toBeInTheDocument()
+    expect(screen.queryByText('No matching exercises.')).not.toBeInTheDocument()
+    expect(addOffer()).not.toBeInTheDocument()
+  })
+
+  it('still offers a new name that only partly matches', async () => {
+    await searchWith(['Bench Press', 'Incline Bench Press', 'Dumbbell Bench Press'], 'Bench')
+
+    expect(already()).toBeInTheDocument()
+    expect(addOffer()).toHaveTextContent('Add "Bench"')
+  })
+
+  it('says so beside other matches when the exact name is taken', async () => {
+    await searchWith(['Squat'], 'squat')
+
+    expect(already()).toBeInTheDocument()
+    expect(button('Front Squat')).toBeInTheDocument()
+  })
+
+  it('stays quiet when other exercises match only partly', async () => {
+    await searchWith(['Bench Press'], 'bench')
+
+    expect(already()).not.toBeInTheDocument()
+  })
+})
+
+describe('an exercise heading', () => {
+  it('links to the exercise page', async () => {
+    const id = await workoutWith('Squat')
+    renderWorkout(id)
+
+    expect(await screen.findByRole('link', { name: 'Squat' })).toHaveAttribute(
+      'href',
+      `/exercises/${await exerciseId('Squat')}`,
+    )
   })
 })
