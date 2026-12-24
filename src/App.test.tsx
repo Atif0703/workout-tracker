@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.tsx'
@@ -72,7 +72,7 @@ describe('when something goes wrong', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "Couldn't read your workouts. Your data is still on this device.",
     )
-    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
     for (const name of ['Today', 'History', 'Exercises', 'Settings']) {
       expect(link(name)).toBeInTheDocument()
     }

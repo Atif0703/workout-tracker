@@ -1,11 +1,15 @@
 import { Play } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
+import { useFinishWorkout } from '../components/useFinishWorkout.ts'
+import { useLocalDay } from '../components/useLocalDay.ts'
 import { WorkoutSummary } from '../components/WorkoutSummary.tsx'
 import * as repo from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
+import { dayLabel, localDay } from '../lib/format.ts'
+import type { Workout } from '../types.ts'
 
 async function loadToday() {
   const [active, [last], exercises] = await Promise.all([
@@ -20,48 +24,80 @@ async function loadToday() {
   return { active, last: { date: last.startedAt, sets, names } }
 }
 
-const formatDate = (time: number) =>
-  new Date(time).toLocaleDateString(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  })
-
 export function Today() {
   const data = useRead(loadToday)
   const navigate = useNavigate()
-  const [failed, setFailed] = useState(false)
+  const finishWorkout = useFinishWorkout()
+  const today = useLocalDay()
+  const [error, setError] = useState<string | null>(null)
+  // Set at once, unlike state, so a double tap can't finish, or ask, twice.
+  const finishing = useRef(false)
 
   async function start() {
     try {
       const id = await repo.startWorkout()
       navigate(`/workout/${id}`)
     } catch {
-      setFailed(true)
+      setError("Couldn't start a workout. Please try again.")
     }
   }
+
+  async function finishAndStart(old: Workout) {
+    if (finishing.current) return
+    finishing.current = true
+    setError(null)
+    try {
+      const name = `the workout from ${dayLabel(old.startedAt)}`
+      if (await finishWorkout(old.id, { name })) await start()
+    } catch {
+      setError("Couldn't finish that workout. Please try again.")
+    }
+    finishing.current = false
+  }
+
+  const active = data?.active
+  // Forgotten, or only crossed midnight: the user knows which.
+  const isFromEarlierDay = active !== undefined && localDay(active.startedAt) < today
 
   return (
     <div className="flex flex-col gap-4">
       <ScreenTitle>Today</ScreenTitle>
       {data && (
         <>
-          {data.active ? (
-            <Button asChild size="lg">
-              <Link to={`/workout/${data.active.id}`}>
-                <Play aria-hidden fill="currentColor" />
-                Resume workout
-              </Link>
-            </Button>
+          {active ? (
+            <>
+              <Button asChild size="lg">
+                <Link to={`/workout/${active.id}`}>
+                  <Play aria-hidden fill="currentColor" />
+                  {isFromEarlierDay ? (
+                    <span>
+                      Resume workout from{' '}
+                      <span className="whitespace-nowrap">{dayLabel(active.startedAt)}</span>
+                    </span>
+                  ) : (
+                    'Resume workout'
+                  )}
+                </Link>
+              </Button>
+              {isFromEarlierDay && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => void finishAndStart(active)}
+                >
+                  Finish it and start a new one
+                </Button>
+              )}
+            </>
           ) : (
             <Button type="button" size="lg" onClick={() => void start()}>
               <Play aria-hidden fill="currentColor" />
               Start workout
             </Button>
           )}
-          {failed && (
+          {error && (
             <p role="alert" className="text-danger">
-              Couldn't start a workout. Please try again.
+              {error}
             </p>
           )}
 
@@ -71,7 +107,7 @@ export function Today() {
             </h2>
             {data.last ? (
               <>
-                <p className="heading">{formatDate(data.last.date)}</p>
+                <p className="heading">{dayLabel(data.last.date)}</p>
                 <WorkoutSummary sets={data.last.sets} names={data.last.names} />
               </>
             ) : (

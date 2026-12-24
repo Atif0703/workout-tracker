@@ -12,10 +12,11 @@ import { Button } from '../components/ui/button.tsx'
 import { useConfirm, type ConfirmOptions } from '../components/useConfirm.ts'
 import { useFinishWorkout } from '../components/useFinishWorkout.ts'
 import { useGoBack } from '../components/useGoBack.ts'
+import { useLocalDay } from '../components/useLocalDay.ts'
 import * as repo from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
 import { createDoubleTapGuard } from '../lib/doubleTap.ts'
-import { dateLabels } from '../lib/format.ts'
+import { dateLabels, dayLabel, localDay } from '../lib/format.ts'
 import { normalizeName } from '../lib/names.ts'
 import { clearRest, getRestStart, startRest } from '../lib/restTimers.ts'
 import { saveScroll, takeScroll } from '../lib/scrollPositions.ts'
@@ -82,6 +83,7 @@ function WorkoutScreen({ id }: { id: number }) {
   const goBack = useGoBack('/history')
   const confirm = useConfirm()
   const finishWorkout = useFinishWorkout()
+  const today = useLocalDay()
   // Set at once, unlike state, so a double tap can't finish, or ask, twice.
   const finishing = useRef(false)
   // This screen's set deletions, run one at a time.
@@ -223,6 +225,7 @@ function WorkoutScreen({ id }: { id: number }) {
   }
 
   const date = dateLabels([workout.startedAt])[0]
+  const isFromEarlierDay = localDay(workout.startedAt) < today
 
   // Deleting the set also settles anything of it that had failed to save.
   const deleteKeys = (setId: number) => setKeys(setId, ['delete', 'weightKg', 'reps', 'done'])
@@ -306,7 +309,13 @@ function WorkoutScreen({ id }: { id: number }) {
   return (
     <div className="flex flex-col gap-4">
       {isFinished && <BackButton fallback="/history" disabled={leaving} />}
-      <ScreenTitle>{isFinished ? `Workout · ${date}` : 'Workout'}</ScreenTitle>
+      <ScreenTitle>
+        {isFinished
+          ? `Workout · ${date}`
+          : isFromEarlierDay
+            ? `Workout · ${dayLabel(workout.startedAt)}`
+            : 'Workout'}
+      </ScreenTitle>
 
       {groups.map(([exerciseId, exerciseSets]) => (
         <section

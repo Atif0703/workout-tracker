@@ -1,13 +1,17 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AppProviders } from '../components/AppProviders.tsx'
 import * as repo from '../db/repo.ts'
-import { finishedWorkout, resetDatabase } from '../test/data.ts'
+import { getRestStart, startRest } from '../lib/restTimers.ts'
+import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
+import { readDialog } from '../test/dialog.ts'
 import { Today } from './Today.tsx'
 
 beforeEach(resetDatabase)
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -18,10 +22,12 @@ function WorkoutStub() {
 function renderToday() {
   render(
     <MemoryRouter>
-      <Routes>
-        <Route path="/" element={<Today />} />
-        <Route path="/workout/:id" element={<WorkoutStub />} />
-      </Routes>
+      <AppProviders>
+        <Routes>
+          <Route path="/" element={<Today />} />
+          <Route path="/workout/:id" element={<WorkoutStub />} />
+        </Routes>
+      </AppProviders>
     </MemoryRouter>,
   )
 }
@@ -84,5 +90,126 @@ describe('Today', () => {
     expect(summary).toHaveTextContent('Squat, Bench Press')
     expect(summary).toHaveTextContent('3 sets')
     expect(summary).not.toHaveTextContent('Deadlift')
+  })
+})
+
+describe('an active workout from an earlier day', () => {
+  const at = (day: number, hour: number, minute = 0) =>
+    new Date(2026, 11, day, hour, minute).getTime()
+  const dayOf = (time: number) =>
+    new Date(time).toLocaleDateString(undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    })
+  const STARTED = at(23, 18)
+  const FRESH = 'Finish it and start a new one'
+  const resume = (name: string) => screen.findByRole('link', { name })
+  const button = (name: string) => screen.getByRole('button', { name })
+  const dialog = () => screen.queryByRole('alertdialog')
+
+  /** Started on the 23rd, with one squat set for each of `done`, and seen on the 25th. */
+  async function forgotten(...done: boolean[]) {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(STARTED)
+    const id = await repo.startWorkout()
+    for (const isDone of done) {
+      const set = await repo.addSet(id, await exerciseId('Squat'))
+      await repo.updateSet(set, { weightKg: 100, reps: 5, done: isDone })
+    }
+    vi.setSystemTime(at(25, 9))
+    renderToday()
+    await resume(`Resume workout from ${dayOf(STARTED)}`)
+    return { id, user: userEvent.setup() }
+  }
+
+  const expectNewWorkout = async (old: number) => {
+    await screen.findByText(/^Opened workout /)
+    const active = (await repo.getActiveWorkout())!
+    expect(active.id).not.toBe(old)
+    expect(active.startedAt).toBe(at(25, 9))
+    expect(screen.getByText(`Opened workout ${active.id}`)).toBeInTheDocument()
+  }
+
+  it('is resumed under its date', async () => {
+    const { id, user } = await forgotten(true)
+
+    await user.click(await resume(`Resume workout from ${dayOf(STARTED)}`))
+
+    expect(screen.getByText(`Opened workout ${id}`)).toBeInTheDocument()
+  })
+
+  it('is finished without asking when every set is confirmed, and a new one opens', async () => {
+    const { id, user } = await forgotten(true)
+    startRest(id, STARTED)
+
+    await user.click(button(FRESH))
+
+    await expectNewWorkout(id)
+    expect(await repo.getWorkout(id)).toMatchObject({ startedAt: STARTED, finishedAt: at(25, 9) })
+    expect(getRestStart(id)).toBeNull()
+  })
+
+  it('asks before removing sets that are not confirmed', async () => {
+    const { id, user } = await forgotten(true, false)
+
+    await user.click(button(FRESH))
+
+    expect(await readDialog()).toHaveAccessibleName('Finish workout?')
+    expect(dialog()).toHaveAccessibleDescription('Sets you have not confirmed will be removed.')
+    await user.click(button('Finish'))
+    await expectNewWorkout(id)
+    expect(await repo.getWorkoutSets(id)).toHaveLength(1)
+  })
+
+  it('says that one with nothing confirmed will be discarded', async () => {
+    const { id, user } = await forgotten(false)
+
+    await user.click(button(FRESH))
+
+    expect(await readDialog()).toHaveAccessibleName('Discard workout?')
+    expect(dialog()).toHaveAccessibleDescription(
+      `No sets are confirmed, so the workout from ${dayOf(STARTED)} will be discarded.`,
+    )
+    await user.click(button('Discard workout'))
+    await expectNewWorkout(id)
+    expect(await repo.getWorkout(id)).toBeUndefined()
+  })
+
+  it('stays as it is when the question is cancelled', async () => {
+    const { id, user } = await forgotten(false)
+
+    await user.click(button(FRESH))
+    await readDialog()
+    await user.click(button('Cancel'))
+
+    await waitFor(() => expect(button(FRESH)).toHaveFocus())
+    expect(await repo.getActiveWorkout()).toMatchObject({ id, startedAt: STARTED })
+    expect(await repo.getWorkoutSets(id)).toHaveLength(1)
+  })
+
+  it('says so when it cannot be finished, and starts nothing', async () => {
+    const { id, user } = await forgotten(true)
+    vi.spyOn(repo, 'finishWorkout').mockRejectedValue(new Error('full'))
+
+    await user.click(button(FRESH))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't finish that workout.")
+    expect((await repo.getActiveWorkout())!.id).toBe(id)
+  })
+
+  it('is noticed when the app is opened again after being left on this screen', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(STARTED)
+    await repo.startWorkout()
+    renderToday()
+    await resume('Resume workout')
+    expect(screen.queryByRole('button', { name: FRESH })).not.toBeInTheDocument()
+
+    vi.setSystemTime(at(25, 9))
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+
+    expect(await resume(`Resume workout from ${dayOf(STARTED)}`)).toBeInTheDocument()
+    expect(button(FRESH)).toBeInTheDocument()
   })
 })

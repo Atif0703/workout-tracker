@@ -55,3 +55,14 @@ export function localDay(timestamp: number): string {
   const day = String(date.getDate()).padStart(2, '0')
   return `${date.getFullYear()}-${month}-${day}`
 }
+
+/** A date with its weekday, such as "Wed 23 Dec". The year appears when it isn't this one. */
+export function dayLabel(timestamp: number): string {
+  const date = new Date(timestamp)
+  return date.toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+  })
+}

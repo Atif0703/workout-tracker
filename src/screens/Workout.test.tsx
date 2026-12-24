@@ -1135,6 +1135,31 @@ describe('finishing while a set is being deleted', () => {
   })
 })
 
+describe('the date of an active workout', () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime()
+
+  it.each([
+    ['is shown when it started on an earlier day', at(23, 18), at(25, 9), true],
+    ['is left out on the day it started', at(25, 7), at(25, 9), false],
+  ])('%s', async (_, started, now, shown) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(started)
+    const id = await repo.startWorkout()
+    vi.setSystemTime(now)
+    renderWorkout(id)
+    await findButton('Finish workout')
+
+    const date = new Date(started).toLocaleDateString(undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    })
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
+      shown ? `Workout · ${date}` : 'Workout',
+    )
+  })
+})
+
 describe('changing the unit while the screen is open', () => {
   it('shows the weight in the new unit and reads edits in it', async () => {
     const id = await squatSet()
