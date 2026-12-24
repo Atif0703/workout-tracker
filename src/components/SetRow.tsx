@@ -1,11 +1,13 @@
 import { Check, X } from 'lucide-react'
 import * as m from 'motion/react-m'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
+import { createDoubleTapGuard } from '../lib/doubleTap.ts'
 import { toFieldText, toKg } from '../lib/units.ts'
 import { cn } from '../lib/utils.ts'
 import { parseSet } from '../lib/validate.ts'
 import type { SetEntry, Unit } from '../types.ts'
 import { Button } from './ui/button.tsx'
+import { useSetField } from './useSetField.ts'
 
 export type SetPatch = Partial<Pick<SetEntry, 'weightKg' | 'reps' | 'done'>>
 
@@ -17,52 +19,46 @@ interface Props {
   /** Resolves to false if the write failed. */
   onSave: (patch: SetPatch) => Promise<boolean>
   onConfirm: () => void
-  onDelete: () => void
+  onDelete: (click: MouseEvent) => void
 }
 
 export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props) {
-  // The inputs own their text from here on: stored data never overwrites what is being typed.
   const isBlank = !set.done && set.reps === 0
-  const [weight, setWeight] = useState(() => (isBlank ? '' : toFieldText(set.weightKg, unit)))
-  const [reps, setReps] = useState(() => (isBlank ? '' : String(set.reps)))
-  // The text known to match what is stored; null while a write is unsettled or after it
-  // failed. A field is only written when it differs, so a weight shown rounded is not
-  // overwritten by the rounding.
-  const stored = useRef<{ weight: string | null; reps: string | null }>({ weight, reps })
-  const latestWrite = useRef<{ weight?: object; reps?: object }>({})
+  const weight = useSetField(isBlank ? '' : toFieldText(set.weightKg, unit))
+  const reps = useSetField(isBlank ? '' : String(set.reps))
+  const [isDoubleTap] = useState(createDoubleTapGuard)
 
-  const isValid = parseSet(weight, reps) !== null
+  const isValid = parseSet(weight.text, reps.text) !== null
 
-  /** Writes whichever fields are not known to be stored, if valid, plus any extra patch. */
+  /**
+   * Writes whichever fields are not known to be stored, if valid, plus any extra patch.
+   * As one that is stored isn't written, a weight shown rounded is not overwritten by
+   * the rounding.
+   */
   async function save(weightText: string, repsText: string, extra: SetPatch = {}) {
     const parsed = parseSet(weightText, repsText)
     const patch = { ...extra }
-    const write = {}
-    if (parsed && weightText !== stored.current.weight) {
+    const writes: ((worked: boolean) => void)[] = []
+    if (parsed && weight.isUnsaved(weightText)) {
       patch.weightKg = toKg(parsed.weight, unit)
-      stored.current.weight = null
-      latestWrite.current.weight = write
+      const stored = toFieldText(patch.weightKg, unit)
+      writes.push(weight.startWrite({ text: weightText, stored }))
     }
-    if (parsed && repsText !== stored.current.reps) {
+    if (parsed && reps.isUnsaved(repsText)) {
       patch.reps = parsed.reps
-      stored.current.reps = null
-      latestWrite.current.reps = write
+      writes.push(reps.startWrite({ text: repsText, stored: String(parsed.reps) }))
     }
     if (Object.keys(patch).length === 0) return true
 
     const saved = await onSave(patch)
-    if (saved) {
-      // A newer write of the same field may still be on its way.
-      if (latestWrite.current.weight === write) stored.current.weight = weightText
-      if (latestWrite.current.reps === write) stored.current.reps = repsText
-    }
+    for (const settle of writes) settle(saved)
     return saved
   }
 
   async function toggleDone() {
     if (set.done) {
-      await save(weight, reps, { done: false })
-    } else if (await save(weight, reps, { done: true })) {
+      await save(weight.text, reps.text, { done: false })
+    } else if (await save(weight.text, reps.text, { done: true })) {
       onConfirm()
     }
   }
@@ -95,11 +91,11 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         className={fieldClass}
         autoComplete="off"
         aria-label={`Set ${number} weight (${unit})`}
-        aria-invalid={flag(weight, parseSet(weight, '1') !== null)}
-        value={weight}
+        aria-invalid={flag(weight.text, parseSet(weight.text, '1') !== null)}
+        {...weight.inputProps}
         onChange={(event) => {
-          setWeight(event.target.value)
-          void save(event.target.value, reps)
+          weight.setText(event.target.value)
+          void save(event.target.value, reps.text)
         }}
       />
       <input
@@ -108,11 +104,11 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         className={fieldClass}
         autoComplete="off"
         aria-label={`Set ${number} reps`}
-        aria-invalid={flag(reps, parseSet('0', reps) !== null)}
-        value={reps}
+        aria-invalid={flag(reps.text, parseSet('0', reps.text) !== null)}
+        {...reps.inputProps}
         onChange={(event) => {
-          setReps(event.target.value)
-          void save(weight, event.target.value)
+          reps.setText(event.target.value)
+          void save(weight.text, event.target.value)
         }}
       />
       <Button
@@ -121,7 +117,10 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         className={cn('h-14 w-full px-0', !set.done && 'text-muted-foreground')}
         aria-label={`${set.done ? 'Undo' : 'Confirm'} set ${number}`}
         disabled={!set.done && !isValid}
-        onClick={() => void toggleDone()}
+        onClick={(event) => {
+          // The second tap of a double tap would undo the first.
+          if (!isDoubleTap(event.nativeEvent)) void toggleDone()
+        }}
       >
         <m.span initial={false} animate={{ scale: set.done ? [0.6, 1.2, 1] : 1 }}>
           <Check aria-hidden strokeWidth={3.5} className="size-7" />
@@ -132,7 +131,7 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         variant="ghost-destructive"
         className="h-14 px-0"
         aria-label={`Delete set ${number}`}
-        onClick={onDelete}
+        onClick={(event) => onDelete(event.nativeEvent)}
       >
         <X aria-hidden />
       </Button>

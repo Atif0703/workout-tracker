@@ -7,6 +7,7 @@ import * as repo from '../db/repo.ts'
 import { getRestStart, startRest } from '../lib/restTimers.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
 import { readDialog } from '../test/dialog.ts'
+import { pause } from '../test/tap.ts'
 import { ExerciseDetail } from './ExerciseDetail.tsx'
 import { Exercises } from './Exercises.tsx'
 import { Workout } from './Workout.tsx'
@@ -115,6 +116,7 @@ describe('the rest timer across screens', () => {
 
   it('is cleared by discarding the workout', async () => {
     const { id, user } = await restThenLeave()
+    await pause()
     await user.click(await findButton('Undo set 1'))
     await findButton('Confirm set 1')
 

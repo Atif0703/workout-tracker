@@ -1,6 +1,7 @@
 import { useIsPresent } from 'motion/react'
 import * as m from 'motion/react-m'
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { focusTitle } from '../lib/focus.ts'
 
 /**
  * A set's place in the list, inside AnimatePresence. That makes a deleted one inert while
@@ -8,9 +9,16 @@ import type { ReactNode } from 'react'
  */
 export function SetItem({ children }: { children: ReactNode }) {
   const isPresent = useIsPresent()
+  const item = useRef<HTMLLIElement>(null)
+
+  // The focus would be lost with a deleted set, as with the button that deleted it.
+  useLayoutEffect(() => {
+    if (!isPresent && item.current?.contains(document.activeElement)) focusTitle()
+  }, [isPresent])
 
   return (
     <m.li
+      ref={item}
       className={isPresent ? undefined : 'overflow-hidden'}
       aria-hidden={!isPresent || undefined}
       initial={{ opacity: 0, y: -8 }}

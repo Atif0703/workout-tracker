@@ -216,7 +216,7 @@ describe('a workout opened from History', () => {
 
     await user.click(await workoutLink(show(DEC_20)))
     expect(await heading(`Workout · ${show(DEC_20)}`)).toBeInTheDocument()
-    await user.type(await screen.findByRole('textbox', { name: 'Set 1 reps' }), '0')
+    await user.type(await screen.findByRole('textbox', { name: 'Set 1 reps' }), '50')
 
     await waitFor(async () => expect((await repo.getWorkoutSets(id))[0].reps).toBe(50))
     expect(await repo.getWorkout(id)).toEqual(before)
@@ -267,7 +267,7 @@ describe('deleting the last set of a finished workout', () => {
     const user = renderAt('/', `/workout/${id}`)
 
     await user.click(await findButton('Delete set 1'))
-    await findDialog()
+    await readDialog()
     await user.keyboard('{Escape}')
     expect(dialog()).not.toBeInTheDocument()
     await user.click(await findButton('Delete set 1'))
@@ -378,7 +378,9 @@ describe('deleting the last set of a finished workout', () => {
     fireEvent.click(first)
     fireEvent.click(second)
 
-    await findDialog()
+    expect(await readDialog()).toHaveAccessibleName('Delete set 1 of Squat?')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete set' }))
+    await waitFor(() => expect(dialog()).toHaveAccessibleName(/^Delete the workout of /))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(dialog()).not.toBeInTheDocument())
     expect(await repo.getWorkoutSets(id)).toMatchObject([{ weightKg: 105 }])
@@ -398,6 +400,12 @@ describe('deleting the last set of a finished workout', () => {
 
     fireEvent.click(first)
     fireEvent.click(second)
+    // Each set is confirmed, so each asks.
+    await readDialog()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete set' }))
+    await waitFor(() => expect(dialog()).toHaveAccessibleName('Delete set 2 of Squat?'))
+    await readDialog()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete set' }))
 
     await waitFor(async () =>
       expect((await repo.getWorkoutSets(id)).map((set) => set.weightKg)).toEqual([100, 110]),
@@ -431,7 +439,7 @@ describe('deleting the last set of a finished workout', () => {
     expect(spy).toHaveBeenCalledOnce()
   })
 
-  it('does not ask while other sets remain', async () => {
+  it('asks only about the set while others remain', async () => {
     const id = await workoutAt(DEC_20, [
       ['Squat', 100, 5],
       ['Squat', 105, 3],
@@ -439,6 +447,8 @@ describe('deleting the last set of a finished workout', () => {
     const user = renderAt(`/workout/${id}`)
 
     await user.click(await findButton('Delete set 2'))
+    expect(await readDialog()).toHaveAccessibleName('Delete set 2 of Squat?')
+    await user.click(screen.getByRole('button', { name: 'Delete set' }))
 
     await waitFor(async () => expect(await repo.getWorkoutSets(id)).toHaveLength(1))
     expect(dialog()).not.toBeInTheDocument()

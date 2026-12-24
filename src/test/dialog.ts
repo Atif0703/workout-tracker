@@ -1,11 +1,10 @@
-import { act, screen } from '@testing-library/react'
-
-/** Longer than a dialog ignores taps for after it appears. */
-const READING_TIME = 600
+import { screen } from '@testing-library/react'
+import { pause } from './tap.ts'
 
 /** Waits for the open question as a person does, who reads it before answering. */
 export async function readDialog() {
   const dialog = await screen.findByRole('alertdialog')
-  await act(() => new Promise((resolve) => setTimeout(resolve, READING_TIME)))
+  // A dialog ignores taps for a while after it appears.
+  await pause()
   return dialog
 }

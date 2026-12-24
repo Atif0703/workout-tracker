@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { DOUBLE_TAP_TIME, isSamePlace, toTap, type Tap } from '../lib/doubleTap.ts'
 import { focusTitle, isFocusLost } from '../lib/focus.ts'
 import {
   AlertDialog,
@@ -14,16 +15,7 @@ import { ConfirmContext, type ConfirmOptions, type Question } from './useConfirm
 
 // How long, in ms, a new question can't be confirmed. The button may appear under a finger
 // that is double-tapping, which would answer before the question was seen.
-const READING_TIME = 500
-// How close, in pixels, two taps of a double tap land.
-const SAME_PLACE = 40
-
-interface Tap {
-  x: number
-  y: number
-}
-
-const isFromKeyboard = (click: MouseEvent) => click.detail === 0
+const READING_TIME = DOUBLE_TAP_TIME
 
 interface Request {
   id: number
@@ -43,7 +35,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const record = (event: MouseEvent) => {
-      lastTap.current = isFromKeyboard(event) ? null : { x: event.clientX, y: event.clientY }
+      lastTap.current = toTap(event)
     }
     document.addEventListener('click', record, true)
     return () => document.removeEventListener('click', record, true)
@@ -124,11 +116,7 @@ function QuestionDialog({ request, openedBy, onCloseAutoFocus }: QuestionDialogP
     shownAt.current === null || event.timeStamp - shownAt.current < READING_TIME
 
   /** Whether a tap is where the one that led to the question was: likely a double tap. */
-  function repeatsOpeningTap(event: MouseEvent) {
-    const tap = openingTap.current
-    if (!tap || isFromKeyboard(event)) return false
-    return Math.hypot(event.clientX - tap.x, event.clientY - tap.y) < SAME_PLACE
-  }
+  const repeatsOpeningTap = (event: MouseEvent) => isSamePlace(toTap(event), openingTap.current)
 
   return (
     <AlertDialog open onOpenChange={() => settle(false)}>

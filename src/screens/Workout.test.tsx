@@ -7,6 +7,7 @@ import { db } from '../db/db.ts'
 import * as repo from '../db/repo.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
 import { readDialog } from '../test/dialog.ts'
+import { pause, tapAt } from '../test/tap.ts'
 import { Workout } from './Workout.tsx'
 
 beforeEach(resetDatabase)
@@ -273,7 +274,7 @@ describe('typing', () => {
     const user = userEvent.setup()
     renderWorkout(id)
 
-    await user.type(await findReps(), '0')
+    await user.type(await findReps(), '50')
 
     await expectStored(id, { weightKg: 100, reps: 50, done: true })
   })
@@ -479,7 +480,7 @@ describe('a deleted set that is fading out', () => {
     renderWorkout(id)
     const field = (await findReps(2)) as HTMLInputElement
     const [deleted] = rows()
-    await user.type(field, '45')
+    await user.type(field, '345')
     await user.keyboard('{ArrowLeft}')
 
     fireEvent.click(button('Delete set 1'))
@@ -502,12 +503,13 @@ describe('a finished workout', () => {
     renderWorkout(id)
 
     await user.click(await findButton('Undo set 1'))
+    await pause()
     await user.click(await findButton('Confirm set 1'))
     await findButton('Undo set 1')
 
     expect(screen.queryByRole('button', { name: 'Finish workout' })).not.toBeInTheDocument()
     expect(screen.queryByRole('timer')).not.toBeInTheDocument()
-    await user.type(reps(), '0')
+    await user.type(reps(), '50')
     await expectStored(id, { reps: 50, done: true })
   })
 })
@@ -584,7 +586,7 @@ describe('writes that are still in flight', () => {
     const user = userEvent.setup()
     const view = renderWorkout(id)
 
-    await user.type(await findReps(), '0')
+    await user.type(await findReps(), '50')
     view.unmount()
 
     expect(await storedSets(id)).toMatchObject([{ reps: 50 }])
@@ -595,7 +597,7 @@ describe('writes that are still in flight', () => {
     const user = userEvent.setup()
     renderWorkout(id)
 
-    await user.type(await findReps(), '0')
+    await user.type(await findReps(), '50')
     await user.click(button('Finish workout'))
 
     expect(await screen.findByText('Today screen')).toBeInTheDocument()
@@ -677,6 +679,459 @@ describe('after finishing fails', () => {
     await act(() => repo.deleteWorkout(id))
 
     expect(await screen.findByText('Workout not found.')).toBeInTheDocument()
+  })
+})
+
+/** A workout with one squat set for each [weightKg, reps, done]. */
+async function squatSets(...sets: [number, number, boolean][]) {
+  const id = await repo.startWorkout()
+  const squat = await exerciseId('Squat')
+  for (const [weightKg, count, done] of sets) {
+    await repo.updateSet(await repo.addSet(id, squat), { weightKg, reps: count, done })
+  }
+  return id
+}
+
+const storedWeights = async (id: number) => (await storedSets(id)).map((set) => set.weightKg)
+const question = () => screen.queryByRole('alertdialog')
+
+describe('a double tap on the delete button', () => {
+  const sets: [number, number, boolean][] = [
+    [100, 5, false],
+    [105, 5, false],
+    [110, 5, false],
+  ]
+
+  /** Deletes the first set with a tap at 1000 ms, and waits for the next to take its place. */
+  async function deleteFirst() {
+    const id = await squatSets(...sets)
+    renderWorkout(id)
+    await findReps(3)
+    tapAt(button('Delete set 1'), { time: 1000 })
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Set 3 reps' })).toBeNull())
+    return id
+  }
+
+  it.each([120, 200, 300, 499])('deletes one set when the taps are %d ms apart', async (gap) => {
+    const id = await deleteFirst()
+
+    tapAt(button('Delete set 1'), { x: 310, y: 210, time: 1000 + gap })
+
+    await act(() => storedSets(id))
+    expect(await storedWeights(id)).toEqual([105, 110])
+  })
+
+  it('counts from the last tap, so that three deletes only one', async () => {
+    const id = await deleteFirst()
+
+    tapAt(button('Delete set 1'), { time: 1300 })
+    tapAt(button('Delete set 1'), { time: 1600 })
+
+    await act(() => storedSets(id))
+    expect(await storedWeights(id)).toEqual([105, 110])
+  })
+
+  it.each([
+    ['a tap elsewhere at once', { y: 264, time: 1150 }],
+    ['a tap at the same place later', { time: 1600 }],
+  ])('leaves %s to delete another', async (_, tap) => {
+    const id = await deleteFirst()
+
+    tapAt(button('Delete set 2'), tap)
+
+    await waitFor(async () => expect(await storedWeights(id)).toEqual([105]))
+  })
+
+  it('leaves the keyboard alone', async () => {
+    const id = await deleteFirst()
+
+    // A click without a pointer, as Enter makes.
+    fireEvent.click(button('Delete set 1'))
+
+    await waitFor(async () => expect(await storedWeights(id)).toEqual([110]))
+  })
+})
+
+describe('deleting a confirmed set', () => {
+  it('asks first, naming the set and exercise, and keeps it if refused', async () => {
+    const id = await squatSets([100, 5, false], [105, 5, true])
+    const user = userEvent.setup()
+    renderWorkout(id)
+
+    await user.click(await findButton('Delete set 2'))
+
+    expect(await screen.findByRole('alertdialog')).toHaveAccessibleName('Delete set 2 of Squat?')
+    expect(question()).toHaveAccessibleDescription(
+      "You have confirmed this set. This can't be undone.",
+    )
+    await readDialog()
+    await user.click(button('Cancel'))
+    await waitFor(() => expect(button('Delete set 2')).toHaveFocus())
+    expect(await storedWeights(id)).toEqual([100, 105])
+  })
+
+  it('deletes it once agreed, and moves the focus to the heading', async () => {
+    const id = await squatSets([100, 5, false], [105, 5, true])
+    const user = userEvent.setup()
+    renderWorkout(id)
+
+    await user.click(await findButton('Delete set 2'))
+    await readDialog()
+    await user.click(button('Delete set'))
+
+    await waitFor(async () => expect(await storedWeights(id)).toEqual([100]))
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+    expect(question()).not.toBeInTheDocument()
+  })
+
+  it('does not hold up deletions that need no question', async () => {
+    const id = await squatSets([100, 5, true], [105, 5, false])
+    renderWorkout(id)
+    await findReps(2)
+
+    fireEvent.click(button('Delete set 1'))
+    fireEvent.click(button('Delete set 2'))
+
+    await screen.findByRole('alertdialog')
+    await waitFor(async () => expect(await storedWeights(id)).toEqual([100]))
+    expect(question()).toBeInTheDocument()
+  })
+
+  it('names the next set as it is once the one before has gone', async () => {
+    const id = await squatSets([100, 5, true], [105, 5, true])
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await findReps(2)
+
+    fireEvent.click(button('Delete set 1'))
+    fireEvent.click(button('Delete set 2'))
+    expect(await readDialog()).toHaveAccessibleName('Delete set 1 of Squat?')
+    await user.click(button('Delete set'))
+
+    await waitFor(async () => expect(await storedWeights(id)).toEqual([105]))
+    expect(await screen.findByRole('alertdialog')).toHaveAccessibleName('Delete set 1 of Squat?')
+    await readDialog()
+    await user.click(button('Delete set'))
+    await waitFor(async () => expect(await storedWeights(id)).toEqual([]))
+  })
+
+  it('changes nothing if the set has gone meanwhile', async () => {
+    const id = await squatSets([100, 5, true], [105, 5, true])
+    const [first] = await storedSets(id)
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await user.click(await findButton('Delete set 1'))
+    await readDialog()
+
+    await act(() => repo.deleteSet(first.id))
+    await user.click(button('Delete set'))
+
+    await act(() => storedSets(id))
+    expect(await storedWeights(id)).toEqual([105])
+    expect(question()).not.toBeInTheDocument()
+  })
+
+  it('asks about the workout too if the set has become the last of a finished one', async () => {
+    const id = await squatSets([100, 5, true], [105, 5, true])
+    await repo.finishWorkout(id)
+    const [, second] = await storedSets(id)
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await user.click(await findButton('Delete set 1'))
+    expect(await readDialog()).toHaveAccessibleName('Delete set 1 of Squat?')
+
+    await act(() => repo.deleteSet(second.id))
+    await user.click(button('Delete set'))
+
+    expect(await screen.findByRole('alertdialog')).toHaveAccessibleName(/^Delete the workout of /)
+    expect(await storedWeights(id)).toEqual([100])
+  })
+})
+
+describe('a double tap on the confirm button', () => {
+  it('leaves the set confirmed, and a later tap undoes it', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+
+    tapAt(await findButton('Confirm set 1'), { time: 1000 })
+    tapAt(await findButton('Undo set 1'), { time: 1200 })
+
+    await act(() => storedSets(id))
+    expect(await storedSets(id)).toMatchObject([{ done: true }])
+    tapAt(button('Undo set 1'), { time: 1800 })
+    await expectStored(id, { done: false })
+  })
+})
+
+describe('focusing a field', () => {
+  const selection = (field: HTMLElement) => {
+    const { selectionStart, selectionEnd } = field as HTMLInputElement
+    return [selectionStart, selectionEnd]
+  }
+
+  it('selects its contents, so that typing replaces them', async () => {
+    const id = await squatSet()
+    const user = userEvent.setup()
+    renderWorkout(id)
+
+    await user.click(await findReps())
+    expect(selection(reps())).toEqual([0, 1])
+    await user.keyboard('8')
+    await user.click(weight())
+    expect(selection(weight())).toEqual([0, 3])
+    await user.keyboard('60')
+
+    await expectStored(id, { weightKg: 60, reps: 8 })
+  })
+
+  it('selects them with the keyboard too', async () => {
+    const id = await squatSet()
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await user.click(await findReps())
+
+    await user.tab({ shift: true })
+
+    expect(weight()).toHaveFocus()
+    expect(selection(weight())).toEqual([0, 3])
+  })
+
+  it('selects them once the tap is over, wherever that put the cursor', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    const field = (await screen.findByRole('textbox', {
+      name: 'Set 1 weight (kg)',
+    })) as HTMLInputElement
+
+    fireEvent.pointerDown(field)
+    act(() => field.focus())
+    field.setSelectionRange(1, 1)
+    fireEvent.click(field)
+
+    expect(selection(field)).toEqual([0, 3])
+  })
+
+  it('lets a second tap place the cursor', async () => {
+    const id = await squatSet()
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await user.click(await findReps())
+    await user.click(weight())
+
+    await user.pointer({ keys: '[MouseLeft]', target: weight(), offset: 1 })
+
+    expect(selection(weight())).toEqual([1, 1])
+  })
+})
+
+describe('a change made in another tab', () => {
+  /** Writes to the first set without this screen's knowledge. */
+  async function changeElsewhere(id: number, patch: Parameters<typeof repo.updateSet>[1]) {
+    const [set] = await storedSets(id)
+    await act(() => repo.updateSet(set.id, patch))
+  }
+
+  /** Waits until the screen has what is stored, which its Undo button tells. */
+  async function markDoneElsewhere(id: number, patch: Parameters<typeof repo.updateSet>[1] = {}) {
+    await changeElsewhere(id, { ...patch, done: true })
+    await findButton('Undo set 1')
+  }
+
+  it('is shown, in the same inputs', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    const field = await findReps()
+
+    await changeElsewhere(id, { weightKg: 62.5, reps: 8 })
+
+    await waitFor(() => expect(weight()).toHaveValue('62.5'))
+    expect(reps()).toHaveValue('8')
+    expect(reps()).toBe(field)
+  })
+
+  it('fills in a set that was blank', async () => {
+    const id = await workoutWith('Pull-up')
+    renderWorkout(id)
+    await findReps()
+
+    await changeElsewhere(id, { reps: 8 })
+
+    await waitFor(() => expect(reps()).toHaveValue('8'))
+    expect(weight()).toHaveValue('0')
+  })
+
+  it('is not written back by confirming', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+    await changeElsewhere(id, { reps: 8 })
+    await waitFor(() => expect(reps()).toHaveValue('8'))
+
+    fireEvent.click(button('Confirm set 1'))
+
+    await expectStored(id, { reps: 8, done: true })
+  })
+
+  it('waits while the field has the focus', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    const field = await findReps()
+    act(() => field.focus())
+
+    await markDoneElsewhere(id, { reps: 8 })
+    expect(field).toHaveValue('5')
+
+    act(() => field.blur())
+    expect(field).toHaveValue('8')
+  })
+
+  it('gives way to what is typed over it', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    const field = await findReps()
+    act(() => field.focus())
+    await markDoneElsewhere(id, { reps: 8 })
+
+    change(field, '9')
+    await expectStored(id, { reps: 9 })
+    act(() => field.blur())
+
+    expect(field).toHaveValue('9')
+  })
+
+  it('does not replace a value that failed to save', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+    change(reps(), '9')
+    await screen.findByRole('alert')
+
+    await markDoneElsewhere(id, { reps: 8, weightKg: 90 })
+
+    await waitFor(() => expect(weight()).toHaveValue('90'))
+    expect(reps()).toHaveValue('9')
+  })
+
+  it.each(['62.', '62,5', '1,000'])('is not mistaken for this field\'s own %j', async (text) => {
+    const id = await squatSet()
+    const user = userEvent.setup()
+    renderWorkout(id)
+
+    await user.type(await screen.findByRole('textbox', { name: 'Set 1 weight (kg)' }), text)
+    act(() => weight().blur())
+    await markDoneElsewhere(id)
+
+    expect(weight()).toHaveValue(text)
+  })
+})
+
+describe('finishing with a change that was not saved', () => {
+  const finished = async (id: number) => (await repo.getWorkout(id))!.finishedAt !== null
+
+  /** Makes every write of a set fail until the returned function is called. */
+  function failSetUpdates() {
+    const fail = () => {
+      throw new Error('disk full')
+    }
+    db.sets.hook('updating', fail)
+    return () => db.sets.hook('updating').unsubscribe(fail)
+  }
+
+  it('does not finish while it still fails, says so, and can be tried again', async () => {
+    const id = await squatSet({ done: true })
+    renderWorkout(id)
+    await findReps()
+    const recover = failSetUpdates()
+    change(reps(), '8')
+    await screen.findByRole('alert')
+
+    fireEvent.click(button('Finish workout'))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Workout not finished'))
+    expect(await finished(id)).toBe(false)
+    recover()
+    fireEvent.click(button('Finish workout'))
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedSets(id)).toMatchObject([{ reps: 8, done: true }])
+  })
+
+  it('saves it even if the error was dismissed', async () => {
+    const id = await squatSet({ done: true })
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+    change(reps(), '8')
+    await screen.findByRole('alert')
+    fireEvent.click(button('Dismiss error'))
+
+    fireEvent.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedSets(id)).toMatchObject([{ reps: 8 }])
+  })
+
+  it('waits for a write that is still in flight, and fails', async () => {
+    const id = await squatSet({ done: true })
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+
+    change(reps(), '8')
+    fireEvent.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedSets(id)).toMatchObject([{ reps: 8 }])
+  })
+
+  it('retries a failed confirm, so that the set is not removed', async () => {
+    const id = await squatSet()
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+    fireEvent.click(button('Confirm set 1'))
+    await screen.findByRole('alert')
+
+    fireEvent.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedSets(id)).toMatchObject([{ done: true }])
+  })
+
+  it('retries a failed deletion, and then no longer reports it', async () => {
+    const id = await squatSets([100, 5, true], [105, 5, true], [110, 5, false])
+    vi.spyOn(repo, 'deleteSet').mockRejectedValueOnce(new Error('full'))
+    renderWorkout(id)
+    fireEvent.click(await findButton('Delete set 1'))
+    await readDialog()
+    fireEvent.click(button('Delete set'))
+    await screen.findByRole('alert')
+
+    fireEvent.click(button('Finish workout'))
+
+    await waitFor(() => expect(question()).toHaveAccessibleName('Finish workout?'))
+    expect(screen.queryByText(/^Couldn't save/)).not.toBeInTheDocument()
+    await readDialog()
+    fireEvent.click(button('Finish'))
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedWeights(id)).toEqual([105])
+  })
+})
+
+describe('finishing while a set is being deleted', () => {
+  it('waits, so that a deletion that fails is tried again', async () => {
+    const id = await squatSets([100, 5, true], [105, 5, true])
+    vi.spyOn(repo, 'deleteSet').mockRejectedValueOnce(new Error('full'))
+    renderWorkout(id)
+    fireEvent.click(await findButton('Delete set 1'))
+    await readDialog()
+
+    fireEvent.click(button('Delete set'))
+    await act(async () => {})
+    fireEvent.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedWeights(id)).toEqual([105])
   })
 })
 

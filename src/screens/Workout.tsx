@@ -7,12 +7,14 @@ import { ExercisePicker } from '../components/ExercisePicker.tsx'
 import { RestTimer } from '../components/RestTimer.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { SetItem } from '../components/SetItem.tsx'
-import { SetRow } from '../components/SetRow.tsx'
+import { SetRow, type SetPatch } from '../components/SetRow.tsx'
 import { Button } from '../components/ui/button.tsx'
-import { useConfirm } from '../components/useConfirm.ts'
+import { useConfirm, type ConfirmOptions } from '../components/useConfirm.ts'
+import { useFinishWorkout } from '../components/useFinishWorkout.ts'
 import { useGoBack } from '../components/useGoBack.ts'
 import * as repo from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
+import { createDoubleTapGuard } from '../lib/doubleTap.ts'
 import { dateLabels } from '../lib/format.ts'
 import { normalizeName } from '../lib/names.ts'
 import { clearRest, getRestStart, startRest } from '../lib/restTimers.ts'
@@ -52,6 +54,25 @@ function groupByExercise(sets: SetEntry[]) {
   return [...groups]
 }
 
+/** What to ask before a deletion, and what it would delete. */
+interface DeleteQuestion extends ConfirmOptions {
+  about: 'set' | 'workout'
+}
+
+/** Runs tasks one at a time, whether or not the ones before them worked. */
+function createQueue() {
+  let last: Promise<unknown> = Promise.resolve()
+  return {
+    add<T>(task: () => Promise<T>): Promise<T> {
+      const result = last.then(task)
+      last = result.catch(() => {})
+      return result
+    },
+    /** Resolves once the tasks added so far have run. */
+    idle: () => last,
+  }
+}
+
 function WorkoutScreen({ id }: { id: number }) {
   const data = useRead(() => loadWorkout(id), [id])
   const navigate = useNavigate()
@@ -60,19 +81,26 @@ function WorkoutScreen({ id }: { id: number }) {
   const [leaving, setLeaving] = useState(false)
   const goBack = useGoBack('/history')
   const confirm = useConfirm()
+  const finishWorkout = useFinishWorkout()
   // Set at once, unlike state, so a double tap can't finish, or ask, twice.
   const finishing = useRef(false)
   // This screen's set deletions, run one at a time.
-  const deletions = useRef<Promise<unknown>>(Promise.resolve())
-  // The sets waiting in it, so that a double tap doesn't ask again.
+  const [deletions] = useState(createQueue)
+  // Those that ask first, one at a time too, so that each asks about the sets as they are.
+  // Apart, so that an open question holds up no other deletion.
+  const [questions] = useState(createQueue)
+  // The sets waiting in either, so that a double tap doesn't ask again.
   const deleting = useRef(new Set<number>())
-  // True from confirming the last set's deletion, so that we leave only once.
-  const deletingWorkout = useRef(false)
+  const [isDoubleTap] = useState(createDoubleTapGuard)
   const { key: visit } = useLocation()
   const created = useRef<{ name: string; id: number } | null>(null)
   const [restStartedAt, setRestStartedAt] = useState(() => getRestStart(id))
   // What has failed to save and not been saved since.
   const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set())
+  // How to repeat those writes that finishing must not lose.
+  const failedWrites = useRef(new Map<string, () => Promise<unknown>>())
+  const writesInFlight = useRef(new Set<Promise<unknown>>())
+  const [finishFailed, setFinishFailed] = useState(false)
 
   // Back from an exercise's page, returns to where the screen was scrolled, once the
   // sets are there to scroll to.
@@ -108,20 +136,64 @@ function WorkoutScreen({ id }: { id: number }) {
 
   /**
    * Runs a write of the things named by `keys`, reporting a failure on screen until
-   * they are written. Resolves to whether it worked.
+   * they are written. `retries` has a way to repeat it by key, for what finishing must
+   * not lose; then only those keys are reported. Resolves to whether it worked.
    */
-  async function attempt(keys: string[], write: () => Promise<unknown>) {
+  async function attempt(
+    keys: string[],
+    write: () => Promise<unknown>,
+    retries?: Record<string, () => Promise<unknown>>,
+  ) {
+    const writing = (async () => write())()
+    writesInFlight.current.add(writing)
     try {
-      await write()
+      await writing
+      for (const key of keys) failedWrites.current.delete(key)
       setUnsaved((current) => new Set([...current].filter((key) => !keys.includes(key))))
       return true
     } catch {
-      markUnsaved(keys)
+      for (const [key, retry] of Object.entries(retries ?? {})) failedWrites.current.set(key, retry)
+      markUnsaved(retries ? Object.keys(retries) : keys)
       return false
+    } finally {
+      writesInFlight.current.delete(writing)
     }
   }
 
   const setKeys = (setId: number, fields: string[]) => fields.map((field) => `${setId}:${field}`)
+
+  const saveSet = (setId: number, patch: SetPatch) =>
+    attempt(
+      setKeys(setId, Object.keys(patch)),
+      () => repo.updateSet(setId, patch),
+      Object.fromEntries(
+        Object.entries(patch).map(([field, value]) => [
+          `${setId}:${field}`,
+          () => repo.updateSet(setId, { [field]: value }),
+        ]),
+      ),
+    )
+
+  /** Repeats the writes that failed. Resolves to whether everything is saved. */
+  async function saveEverything() {
+    await deletions.idle()
+    while (writesInFlight.current.size > 0) await Promise.allSettled(writesInFlight.current)
+
+    let isSaved = true
+    for (const [key, retry] of [...failedWrites.current]) {
+      if (!(await attempt([key], retry, { [key]: retry }))) isSaved = false
+    }
+    return isSaved
+  }
+
+  function dismissError() {
+    setUnsaved(new Set())
+    // What was typed still shows, so finishing must still save it. Anything else that
+    // failed shows as not done, and may no longer be wanted.
+    for (const key of failedWrites.current.keys()) {
+      if (!/:(weightKg|reps)$/.test(key)) failedWrites.current.delete(key)
+    }
+  }
 
   // Kept so that a retry after a failure doesn't try to create the same exercise again.
   async function createExercise(name: string) {
@@ -137,30 +209,16 @@ function WorkoutScreen({ id }: { id: number }) {
   async function finish() {
     if (finishing.current) return
     finishing.current = true
-    const worked = await attempt(['finish'], async () => {
-      const current = await repo.getWorkoutSets(id)
-      const warning = !current.some((set) => set.done)
-        ? {
-            title: 'Discard workout?',
-            description: 'No sets are confirmed, so this workout will be discarded.',
-            confirmLabel: 'Discard workout',
-            destructive: true,
-          }
-        : current.some((set) => !set.done)
-          ? {
-              title: 'Finish workout?',
-              description: 'Sets you have not confirmed will be removed.',
-              confirmLabel: 'Finish',
-            }
-          : null
-      if (warning && !(await confirm(warning))) return
-
-      setLeaving(true)
-      await repo.finishWorkout(id)
-      clearRest(id)
-      navigate('/')
-    })
-    if (!worked) setLeaving(false)
+    setFinishFailed(false)
+    const worked =
+      (await saveEverything()) &&
+      (await attempt(['finish'], async () => {
+        if (await finishWorkout(id, { onFinishing: () => setLeaving(true) })) navigate('/')
+      }))
+    if (!worked) {
+      setLeaving(false)
+      setFinishFailed(true)
+    }
     finishing.current = false
   }
 
@@ -169,42 +227,68 @@ function WorkoutScreen({ id }: { id: number }) {
   // Deleting the set also settles anything of it that had failed to save.
   const deleteKeys = (setId: number) => setKeys(setId, ['delete', 'weightKg', 'reps', 'done'])
 
-  async function deleteSet(setId: number) {
-    if (deletingWorkout.current) return
-    // A finished workout goes with its last set. Read now: the screen may be behind.
-    const stored = isFinished ? await repo.getWorkoutSets(id) : []
-    const removesWorkout = stored.length === 1 && stored[0].id === setId
-    if (removesWorkout) {
-      const confirmed = await confirm({
+  /**
+   * Deletes a set, unless that needs a question that the user has not agreed to: then it
+   * returns the question. Goes by what is stored now, as the screen may be behind.
+   */
+  async function deleteSet(setId: number, agreed?: DeleteQuestion): Promise<DeleteQuestion | null> {
+    const [stored, sets] = await Promise.all([repo.getWorkout(id), repo.getWorkoutSets(id)])
+    const set = sets.find((set) => set.id === setId)
+    if (!stored || !set) return null
+
+    // A finished workout goes with its last set.
+    const removesWorkout = stored.finishedAt !== null && sets.length === 1
+    if (removesWorkout && agreed?.about !== 'workout') {
+      return {
+        about: 'workout',
         title: `Delete the workout of ${date}?`,
         description:
           "This is the last set, so the workout will be deleted too. This can't be undone.",
         confirmLabel: 'Delete workout',
         destructive: true,
-      })
-      if (!confirmed) return
-      deletingWorkout.current = true
-      setLeaving(true)
+      }
+    }
+    if (set.done && !agreed) {
+      const number = sets.filter((other) => other.exerciseId === set.exerciseId).indexOf(set) + 1
+      return {
+        about: 'set',
+        title: `Delete set ${number} of ${names.get(set.exerciseId)}?`,
+        description: "You have confirmed this set. This can't be undone.",
+        confirmLabel: 'Delete set',
+        destructive: true,
+      }
     }
 
-    const deleted = await attempt(deleteKeys(setId), () => repo.deleteSet(setId))
-    if (!removesWorkout) return
-    if (deleted) {
-      goBack()
-    } else {
-      deletingWorkout.current = false
-      setLeaving(false)
+    if (removesWorkout) setLeaving(true)
+    const remove = () => repo.deleteSet(setId)
+    const deleted = await attempt(deleteKeys(setId), remove, { [`${setId}:delete`]: remove })
+    if (removesWorkout) {
+      if (deleted) goBack()
+      else setLeaving(false)
+    }
+    return null
+  }
+
+  async function askAndDelete(setId: number) {
+    let question = await deletions.add(() => deleteSet(setId))
+    while (question && (await confirm(question))) {
+      const agreed = question
+      // Asks again if the answer no longer covers what would go.
+      question = await deletions.add(() => deleteSet(setId, agreed))
     }
   }
 
-  function queueDelete(setId: number) {
+  async function requestDelete(setId: number) {
     if (deleting.current.has(setId)) return
     deleting.current.add(setId)
-    deletions.current = deletions.current
-      .then(() => deleteSet(setId))
-      // Reported, and caught so that later deletions still run.
-      .catch(() => markUnsaved(deleteKeys(setId)))
-      .finally(() => deleting.current.delete(setId))
+    try {
+      const question = await deletions.add(() => deleteSet(setId))
+      if (question) await questions.add(() => askAndDelete(setId))
+    } catch {
+      markUnsaved(setKeys(setId, ['delete']))
+    } finally {
+      deleting.current.delete(setId)
+    }
   }
 
   function beginRest() {
@@ -258,15 +342,14 @@ function WorkoutScreen({ id }: { id: number }) {
                     set={set}
                     number={index + 1}
                     unit={unit}
-                    onSave={(patch) =>
-                      attempt(setKeys(set.id, Object.keys(patch)), () =>
-                        repo.updateSet(set.id, patch),
-                      )
-                    }
+                    onSave={(patch) => saveSet(set.id, patch)}
                     onConfirm={() => {
                       if (!isFinished) beginRest()
                     }}
-                    onDelete={() => queueDelete(set.id)}
+                    onDelete={(click) => {
+                      // The next set may have moved under a finger that is double-tapping.
+                      if (!isDoubleTap(click)) void requestDelete(set.id)
+                    }}
                   />
                 </SetItem>
               ))}
@@ -318,12 +401,16 @@ function WorkoutScreen({ id }: { id: number }) {
       <div className="sticky bottom-[calc(var(--nav-height)+1px+env(safe-area-inset-bottom))] z-10 -mx-(--gutter) flex flex-col gap-2 bg-background px-(--gutter) py-2 empty:hidden">
         {unsaved.size > 0 && (
           <div className="flex items-center justify-between gap-2 rounded-xl border-2 border-danger bg-raised py-1.5 pr-2 pl-4">
-            <p role="alert">Couldn't save your last change. Please try again.</p>
+            <p role="alert">
+              {finishFailed
+                ? "Workout not finished: couldn't save your last change. Please try again."
+                : "Couldn't save your last change. Please try again."}
+            </p>
             <Button
               type="button"
               variant="ghost"
               aria-label="Dismiss error"
-              onClick={() => setUnsaved(new Set())}
+              onClick={dismissError}
             >
               Dismiss
             </Button>
