@@ -4,6 +4,7 @@ import type { SetEdit, SetNumber, StoredSet } from '../db/repo.ts'
 import { toFieldText, toKg } from '../lib/units.ts'
 import { parseSet, whyRefused } from '../lib/validate.ts'
 import type { SetEntry, Unit } from '../types.ts'
+import type { Refusal } from './useRefusalGuard.ts'
 
 /** What of a set a write changes. */
 export type SetKey = SetNumber | 'done'
@@ -50,6 +51,8 @@ const newState = (stored: StoredSet) => ({
   /** What the edit in progress has stored, and over what. The writes keep it. */
   edit: {} as SetEdit,
   fields: { weightKg: newField(), reps: newField() },
+  /** When a field with a refused text was left, until a button has told of it. */
+  refusalLeftAt: null as number | null,
 })
 type State = ReturnType<typeof newState>
 
@@ -76,9 +79,10 @@ function toNumber(state: State, name: SetNumber, text: string, unit: Unit) {
 function describe(state: State, name: SetNumber, unit: Unit) {
   const text = shownText(state, name, unit)
   const isValid = toNumber(state, name, text, unit) !== null
+  const isRefused = !isValid && text.trim() !== ''
   const { wasRefused, write } = state.fields[name]
   let message: string | null = null
-  if (!isValid && text.trim() !== '') {
+  if (isRefused) {
     message = whyRefused(name === 'reps' ? 'reps' : 'weight', text)
   } else if (wasRefused && !write?.isFailed) {
     const amount = name === 'weightKg' ? `${text} ${unit}` : `${text} ${text === '1' ? 'rep' : 'reps'}`
@@ -87,7 +91,7 @@ function describe(state: State, name: SetNumber, unit: Unit) {
         ? `Not saved. The set has no ${name === 'weightKg' ? 'weight' : 'reps'} yet.`
         : `Not saved. The set still has ${amount}.`
   }
-  return { text, isValid, message }
+  return { text, isValid, isRefused, message }
 }
 
 const describeAll = (state: State, unit: Unit) => ({
@@ -100,7 +104,13 @@ const describeAll = (state: State, unit: Unit) => ({
  * stored after it, and each input shows that, except while it has the focus or holds something
  * that is still to be saved.
  */
-export function useSetFields(set: SetEntry, readAt: number, unit: Unit, onWrite: WriteSet) {
+export function useSetFields(
+  set: SetEntry,
+  readAt: number,
+  unit: Unit,
+  onWrite: WriteSet,
+  onRefuse: (refusal: Refusal) => void,
+) {
   const read: StoredSet = { weightKg: set.weightKg, reps: set.reps, done: set.done, at: readAt }
   const ref = useRef(newState(read))
   const [shown, setShown] = useState(() => describeAll(newState(read), unit))
@@ -120,11 +130,9 @@ export function useSetFields(set: SetEntry, readAt: number, unit: Unit, onWrite:
     const state = ref.current
     if (stored.at <= state.stored.at) return false
     state.stored = stored
-    // Another tab stored a number over that of this edit: there is nothing left to undo.
-    const { edit, fields } = state
-    const isWriting = NUMBERS.some((name) => fields[name].write)
-    const isOver = NUMBERS.some((name) => edit[name] && edit[name].from !== stored[name])
-    if (isOver && !isWriting) state.edit = {}
+    // Drops what another tab has replaced, before it can store the same number again.
+    const isWriting = NUMBERS.some((name) => state.fields[name].write)
+    if (!isWriting) state.edit = repo.remainingEdit(state.edit, stored)
     return true
   }
 
@@ -228,8 +236,10 @@ export function useSetFields(set: SetEntry, readAt: number, unit: Unit, onWrite:
     field.isTyped = field.value !== null
     field.expected = null
     for (const each of NUMBERS) state.fields[each].wasRefused = false
+    state.refusalLeftAt = null
     if (field.value === null) putBack(name)
     else void save()
+    if (holdsRefused(name)) onRefuse(refusal)
     update()
   }
 
@@ -243,13 +253,31 @@ export function useSetFields(set: SetEntry, readAt: number, unit: Unit, onWrite:
     inputOf(name)?.select()
   }
 
-  function leave(name: SetNumber, event: FocusEvent) {
-    // When the whole window loses the focus, the input still has it on coming back.
-    if (hasFocus(name)) return
+  const holdsRefused = (name: SetNumber) => describe(ref.current, name, unit).isRefused
+
+  const refusal: Refusal = {
+    isHeld: () => NUMBERS.some((name) => inputOf(name) && holdsRefused(name)),
+    leftAt: () => ref.current.refusalLeftAt,
+    tell() {
+      for (const name of NUMBERS) {
+        if (!holdsRefused(name)) continue
+        // On an iPhone a button does not take the focus.
+        inputOf(name)?.blur()
+        if (holdsRefused(name)) leave(name)
+      }
+      ref.current.refusalLeftAt = null
+    },
+    show() {
+      const name = NUMBERS.find((name) => ref.current.fields[name].wasRefused)
+      if (name) inputOf(name)?.scrollIntoView({ block: 'center' })
+    },
+  }
+
+  function leave(name: SetNumber, next: EventTarget | null = null) {
     const state = ref.current
     const field = state.fields[name]
     if (field.value === null) {
-      field.wasRefused ||= (field.text ?? '').trim() !== ''
+      field.wasRefused ||= holdsRefused(name)
       const before = state.edit[name]?.to
       field.expected =
         before === undefined
@@ -261,11 +289,12 @@ export function useSetFields(set: SetEntry, readAt: number, unit: Unit, onWrite:
               : String(before)
       field.text = null
     }
-    update(NUMBERS.some((other) => event.relatedTarget === inputOf(other)))
+    update(NUMBERS.some((other) => next !== null && next === inputOf(other)))
   }
 
-  function toggleDone() {
-    for (const name of NUMBERS) ref.current.fields[name].wasRefused = false
+  /** `keepsMessage` if the user can't have seen yet that a number was not saved. */
+  function toggleDone(keepsMessage: boolean) {
+    for (const name of NUMBERS) ref.current.fields[name].wasRefused &&= keepsMessage
     const saving = save(!set.done)
     // The button may not take the focus, and typing go on in the same field.
     beginEdit()
@@ -278,7 +307,12 @@ export function useSetFields(set: SetEntry, readAt: number, unit: Unit, onWrite:
     ref: name === 'weightKg' ? weightInput : repsInput,
     value: shown[name].text,
     onFocus: () => enter(name),
-    onBlur: (event: FocusEvent) => leave(name, event),
+    onBlur: (event: FocusEvent) => {
+      // When the whole window loses the focus, the input still has it on coming back.
+      if (hasFocus(name)) return
+      if (holdsRefused(name)) ref.current.refusalLeftAt = event.timeStamp
+      leave(name, event.relatedTarget)
+    },
     onPointerDown: () => {
       isFocusingTap.current = !hasFocus(name)
     },
@@ -298,5 +332,6 @@ export function useSetFields(set: SetEntry, readAt: number, unit: Unit, onWrite:
     weight: { ...shown.weightKg, inputProps: inputProps('weightKg') },
     reps: { ...shown.reps, inputProps: inputProps('reps') },
     toggleDone,
+    refusal,
   }
 }

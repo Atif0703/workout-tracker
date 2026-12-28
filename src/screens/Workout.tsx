@@ -1,6 +1,6 @@
 import { ChevronRight, Plus } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { BackButton } from '../components/BackButton.tsx'
 import { ExercisePicker } from '../components/ExercisePicker.tsx'
@@ -15,6 +15,7 @@ import { useFinishWorkout } from '../components/useFinishWorkout.ts'
 import { useGoBack } from '../components/useGoBack.ts'
 import { useIsHere } from '../components/useIsHere.ts'
 import { useLocalDay } from '../components/useLocalDay.ts'
+import { useRefusalGuard, type Refusal } from '../components/useRefusalGuard.ts'
 import type { WriteSet } from '../components/useSetFields.ts'
 import { nextMoment } from '../db/moment.ts'
 import * as repo from '../db/repo.ts'
@@ -115,6 +116,9 @@ function WorkoutScreen({ id }: { id: number }) {
   // The newest write of each thing that finishing must not lose.
   const newestWrites = useRef(new Map<string, Promise<unknown>>())
   const [finishFailed, setFinishFailed] = useState(false)
+  // The set that last refused a text. Only one can hold it: the others were left.
+  const refusal = useRef<Refusal | null>(null)
+  const refusalGuard = useRefusalGuard(() => refusal.current)
   // Once all is saved or dismissed, a later error has nothing to do with finishing.
   if (finishFailed && unsaved.size === 0) setFinishFailed(false)
 
@@ -251,6 +255,11 @@ function WorkoutScreen({ id }: { id: number }) {
       setFinishFailed(true)
     }
     finishing.current = false
+  }
+
+  function tapFinish(event: MouseEvent) {
+    if (refusalGuard.isFirstClick(event)) refusal.current?.show()
+    else void finish()
   }
 
   const date = dateLabels([workout.startedAt])[0]
@@ -399,6 +408,9 @@ function WorkoutScreen({ id }: { id: number }) {
                       before={last?.sets[index]}
                       readAt={readAt}
                       onWrite={saveSet(set.id)}
+                      onRefuse={(refused) => {
+                        refusal.current = refused
+                      }}
                       onConfirm={() => {
                         if (!isFinished) beginRest()
                       }}
@@ -444,7 +456,12 @@ function WorkoutScreen({ id }: { id: number }) {
       )}
 
       {!isFinished && (
-        <Button type="button" variant="secondary" onClick={() => void finish()}>
+        <Button
+          type="button"
+          variant="secondary"
+          {...refusalGuard.pressProps}
+          onClick={tapFinish}
+        >
           Finish workout
         </Button>
       )}

@@ -1,11 +1,12 @@
 import { Check, X } from 'lucide-react'
 import * as m from 'motion/react-m'
-import { useId, useState } from 'react'
+import { useId, useState, type MouseEvent } from 'react'
 import { compareParts, compareSets } from '../lib/compare.ts'
 import { createDoubleTapGuard } from '../lib/doubleTap.ts'
 import { cn } from '../lib/utils.ts'
 import type { SetEntry, Unit } from '../types.ts'
 import { Button } from './ui/button.tsx'
+import { useRefusalGuard, type Refusal } from './useRefusalGuard.ts'
 import { useSetFields, type WriteSet } from './useSetFields.ts'
 
 interface Props {
@@ -18,18 +19,42 @@ interface Props {
   /** The set with the same number last time, if any. */
   before?: Pick<SetEntry, 'weightKg' | 'reps'>
   onWrite: WriteSet
+  /** Called when a text that can't be stored is typed. */
+  onRefuse: (refusal: Refusal) => void
   onConfirm: () => void
   onDelete: () => void
 }
 
-export function SetRow({ set, readAt, number, unit, before, onWrite, onConfirm, onDelete }: Props) {
-  const { weight, reps, toggleDone } = useSetFields(set, readAt, unit, onWrite)
+export function SetRow({
+  set,
+  readAt,
+  number,
+  unit,
+  before,
+  onWrite,
+  onRefuse,
+  onConfirm,
+  onDelete,
+}: Props) {
+  const { weight, reps, toggleDone, refusal } = useSetFields(set, readAt, unit, onWrite, onRefuse)
+  const refusalGuard = useRefusalGuard(() => refusal)
   const [repeatsConfirm] = useState(createDoubleTapGuard)
   const messageId = useId()
 
-  async function toggle() {
-    if ((await toggleDone()) && !set.done) onConfirm()
+  async function toggle(keepsMessage: boolean) {
+    if ((await toggleDone(keepsMessage)) && !set.done) onConfirm()
   }
+
+  function tapDone(event: MouseEvent) {
+    const isFirst = refusalGuard.isFirstClick(event)
+    // Confirming would be of a number that the user did not type. Undoing does no harm.
+    if (isFirst && !set.done) return
+    // The second tap of a double tap would undo the first.
+    if (!repeatsConfirm(event.nativeEvent)) void toggle(isFirst)
+  }
+
+  // It can still be tapped then, to be told that the number was not saved.
+  const isRefused = weight.isRefused || reps.isRefused
 
   const describeField = ({ text, isValid, message }: typeof weight, id: string) => ({
     'aria-invalid': !isValid && (text !== '' || set.done),
@@ -75,13 +100,15 @@ export function SetRow({ set, readAt, number, unit, before, onWrite, onConfirm, 
       <Button
         type="button"
         variant={set.done ? 'default' : 'secondary'}
-        className={cn('h-14 w-full px-0', !set.done && 'text-muted-foreground')}
+        className={cn(
+          'h-14 w-full px-0 aria-disabled:opacity-40',
+          !set.done && 'text-muted-foreground',
+        )}
         aria-label={`${set.done ? 'Undo' : 'Confirm'} set ${number}`}
-        disabled={!set.done && !(weight.isValid && reps.isValid)}
-        onClick={(event) => {
-          // The second tap of a double tap would undo the first.
-          if (!repeatsConfirm(event.nativeEvent)) void toggle()
-        }}
+        disabled={!set.done && !isRefused && !(weight.isValid && reps.isValid)}
+        aria-disabled={(!set.done && isRefused) || undefined}
+        {...refusalGuard.pressProps}
+        onClick={tapDone}
       >
         <m.span initial={false} animate={{ scale: set.done ? [0.6, 1.2, 1] : 1 }}>
           <Check aria-hidden strokeWidth={3.5} className="size-7" />

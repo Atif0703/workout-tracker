@@ -194,6 +194,17 @@ const toStored = ({ weightKg, reps, done }: SetEntry): StoredSet => ({
 })
 
 /**
+ * What an edit can still undo, with this stored: not a number that another tab has replaced,
+ * and nothing of a set that the edit filled in if that goes for either number.
+ */
+export function remainingEdit(edit: SetEdit, set: Pick<SetEntry, SetNumber>): SetEdit {
+  const own = SET_NUMBERS.filter((name) => edit[name]?.from === set[name])
+  const isWhole = own.length === SET_NUMBERS.length
+  if (edit.reps?.to === 0 && !isWhole) return {}
+  return Object.fromEntries(own.map((name) => [name, edit[name]]))
+}
+
+/**
  * Changes a set and returns what is stored then, or undefined if the set is gone. For numbers
  * being typed, `edit` is kept up to date with how to undo them, and a blank set takes only
  * `whole`, both its numbers, or nothing: one number alone is not a set.
@@ -203,35 +214,44 @@ export async function updateSet(
   patch: Partial<Pick<SetEntry, SetNumber | 'done'>>,
   typing?: { edit: SetEdit; whole: Pick<SetEntry, SetNumber> | null },
 ): Promise<StoredSet | undefined> {
-  const written: SetEdit = {}
+  let edited: SetEdit = {}
   const stored = await db.transaction('rw', db.sets, async () => {
     const set = await db.sets.get(id)
     if (!set) return undefined
 
     let changes = patch
     if (typing && isBlankSet(set)) {
-      if (!typing.whole) return toStored(set)
+      if (!typing.whole) {
+        edited = typing.edit
+        return toStored(set)
+      }
       changes = { ...patch, ...typing.whole }
     }
     await db.sets.update(id, changes)
+    if (typing) edited = remainingEdit(typing.edit, set)
     for (const name of SET_NUMBERS) {
       const number = changes[name]
       if (number === undefined) continue
       // Unless the edit stored it itself, the number replaced is the one to go back to.
-      const own = typing?.edit[name]
-      written[name] = { from: number, to: own?.from === set[name] ? own.to : set[name] }
+      edited[name] = { from: number, to: edited[name]?.to ?? set[name] }
     }
     return toStored({ ...set, ...changes })
   })
   // Only now is it certain. A later write reads this after it has seen this one.
-  if (typing) Object.assign(typing.edit, written)
+  if (typing) {
+    const { edit } = typing
+    for (const name of SET_NUMBERS) {
+      if (edited[name]) edit[name] = edited[name]
+      else delete edit[name]
+    }
+  }
   return stored
 }
 
 /**
  * Undoes what an edit stored of these numbers, and ends it for them. A set that was blank goes
- * back to that as a whole. Nothing changes if one of the numbers is someone else's by now, or if
- * a set that was confirmed meanwhile would lose its reps. Returns what is stored then.
+ * back to that as a whole, unless it was confirmed meanwhile. A number that is someone else's by
+ * now stays. Returns what is stored then.
  */
 export async function putBackSet(
   id: number,
@@ -243,14 +263,13 @@ export async function putBackSet(
     const set = await db.sets.get(id)
     if (!set) return undefined
 
-    const wasBlank = edit.reps?.to === 0
-    if (wasBlank) ended = SET_NUMBERS
+    const own = remainingEdit(edit, set)
+    if (edit.reps?.to === 0) ended = SET_NUMBERS
+    if (own.reps?.to === 0 && set.done) return toStored(set)
     const changes: Partial<Record<SetNumber, number>> = {}
     for (const name of ended) {
-      const undo = edit[name]
-      if (!undo) continue
-      if (undo.from !== set[name] || (wasBlank && set.done)) return toStored(set)
-      changes[name] = undo.to
+      const undo = own[name]
+      if (undo) changes[name] = undo.to
     }
     await db.sets.update(id, changes)
     return toStored({ ...set, ...changes })

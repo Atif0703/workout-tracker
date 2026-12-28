@@ -11,6 +11,9 @@ import { readDialog } from '../test/dialog.ts'
 import { pause, tapAt } from '../test/tap.ts'
 import { Workout } from './Workout.tsx'
 
+// jsdom has no layout, and so nothing to scroll.
+Element.prototype.scrollIntoView ??= () => {}
+
 beforeEach(resetDatabase)
 afterEach(() => {
   vi.useRealTimers()
@@ -244,7 +247,8 @@ describe('typing', () => {
 
     expect(weight()).toHaveValue('1,000')
     expect(weight()).toHaveAttribute('aria-invalid', 'true')
-    expect(button('Confirm set 1')).toBeDisabled()
+    // It can be tapped, but only to be told so.
+    expect(button('Confirm set 1')).toHaveAttribute('aria-disabled', 'true')
     // Not the 1 of "1,00", the last valid text on the way there.
     await expectStored(id, { weightKg: 0, reps: 0 })
   })
@@ -265,12 +269,13 @@ describe('typing', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The most you can enter is 9999.')
     expect(field()).toHaveAccessibleDescription('The most you can enter is 9999.')
     expect(field()).toHaveValue('12345')
-    expect(button('Confirm set 1')).toBeDisabled()
+    expect(button('Confirm set 1')).toHaveAttribute('aria-disabled', 'true')
     await expectStored(id, { weightKg: 100, reps: 5 })
 
     await user.type(field(), '{Backspace}')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(button('Confirm set 1')).toBeEnabled()
+    expect(button('Confirm set 1')).not.toHaveAttribute('aria-disabled')
   })
 
   it('leaves numbers stored before there was a limit usable', async () => {
@@ -367,6 +372,8 @@ describe('a number that turns out to be no good', () => {
     await user.type(field(name), over)
 
     await user.click(button('Finish workout'))
+    expect(await screen.findByText(/^Not saved/)).toBeInTheDocument()
+    await user.click(button('Finish workout'))
 
     await screen.findByText('Today screen')
     expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5, done: true }])
@@ -388,6 +395,7 @@ describe('a number that turns out to be no good', () => {
       fireEvent.change(weight(), { target: { value: text } })
     }
 
+    fireEvent.click(button('Finish workout'))
     fireEvent.click(button('Finish workout'))
 
     await screen.findByText('Today screen')
@@ -549,6 +557,7 @@ describe('a number that turns out to be no good', () => {
 
     expect(await screen.findByText(/^Couldn't save your last change/)).toBeInTheDocument()
     await user.click(button('Finish workout'))
+    await user.click(button('Finish workout'))
     await screen.findByText('Today screen')
     expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5 }])
   })
@@ -562,6 +571,7 @@ describe('a number that turns out to be no good', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
 
     await act(async () => fail(new Error('disk full')))
+    fireEvent.click(button('Finish workout'))
     fireEvent.click(button('Finish workout'))
 
     await screen.findByText('Today screen')
@@ -592,6 +602,243 @@ describe('a number that turns out to be no good', () => {
 
       await expectStored(id, { weightKg: 80, reps: 5 })
     })
+  })
+})
+
+describe('tapping a button after a number that was refused', () => {
+  /** A set of 60 kg x 8, with `text` typed over one of its numbers. */
+  async function refused(name = 'weight', text = '100.555', { done = false, count = 1 } = {}) {
+    const id = await repo.startWorkout()
+    const squat = await exerciseId('Squat')
+    for (let set = 0; set < count; set++) {
+      await repo.updateSet(await repo.addSet(id, squat), { weightKg: 60, reps: 8, done })
+    }
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await findReps()
+    const field = name === 'weight' ? weight() : reps()
+    await user.type(field, text)
+    return { id, user, field }
+  }
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+  const message = (text = 'Not saved. The set still has 60 kg.') =>
+    expect(screen.getByRole('alert')).toHaveTextContent(text)
+  const today = () => screen.queryByText('Today screen')
+
+  it.each([
+    ['weight', '100.555', '60 kg'],
+    ['weight', '12345', '60 kg'],
+    ['reps', '8.5', '8 reps'],
+  ])('%s %s: the first tap on Confirm only says so, the second confirms', async (...row) => {
+    const [name, text, kept] = row
+    const { id, user, field } = await refused(name, text)
+
+    await user.click(button('Confirm set 1'))
+    await settle()
+
+    await expectStored(id, { weightKg: 60, reps: 8, done: false })
+    expect(field).not.toHaveFocus()
+    message(`Not saved. The set still has ${kept}.`)
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument()
+
+    // At once: well within the time of a double tap.
+    await user.click(button('Confirm set 1'))
+    await expectStored(id, { weightKg: 60, reps: 8, done: true })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('works the same with a finger', async () => {
+    const { id, user } = await refused()
+    const tap = () => user.pointer({ keys: '[TouchA]', target: button('Confirm set 1') })
+
+    await tap()
+    await settle()
+    await expectStored(id, { weightKg: 60, done: false })
+    message()
+
+    await tap()
+    await expectStored(id, { weightKg: 60, done: true })
+  })
+
+  it('confirms once only when tapped three times quickly', async () => {
+    const { id } = await refused()
+    const tap = (time: number) => {
+      fireEvent.pointerDown(button('Confirm set 1'))
+      act(() => weight().blur())
+      tapAt(button('Confirm set 1'), { time })
+    }
+    tap(1000)
+    await settle()
+    message()
+
+    tap(1150)
+    await findButton('Undo set 1')
+    fireEvent.pointerDown(button('Undo set 1'))
+    tapAt(button('Undo set 1'), { time: 1300 })
+    await settle()
+
+    await expectStored(id, { weightKg: 60, done: true })
+  })
+
+  it('leaves the field itself where a button does not take the focus', async () => {
+    const { id, field } = await refused()
+
+    fireEvent.pointerDown(button('Confirm set 1'))
+    fireEvent.click(button('Confirm set 1'))
+    await settle()
+
+    expect(field).not.toHaveFocus()
+    expect(field).toHaveValue('60')
+    await expectStored(id, { done: false })
+    message()
+  })
+
+  it.each([true, false])(
+    "holds back a screen reader's click once (the focus moves with it: %s)",
+    async (movesFocus) => {
+      const { id } = await refused()
+      const click = () => {
+        if (movesFocus) act(() => button('Confirm set 1').focus())
+        fireEvent.click(button('Confirm set 1'))
+      }
+
+      click()
+      await settle()
+      await expectStored(id, { done: false })
+      message()
+
+      click()
+      await expectStored(id, { weightKg: 60, done: true })
+    },
+  )
+
+  it.each(['{Enter}', ' '])('confirms with the key %j, as the message was there first', async (key) => {
+    const { id, user } = await refused('weight', '100.555')
+    await user.tab()
+    message()
+    await user.tab()
+    expect(button('Confirm set 1')).toHaveFocus()
+
+    await user.keyboard(key)
+
+    await expectStored(id, { weightKg: 60, done: true })
+  })
+
+  it('does nothing on Enter in the field', async () => {
+    const { id, user, field } = await refused()
+
+    await user.keyboard('{Enter}')
+    await settle()
+
+    expect(field).toHaveFocus()
+    expect(field).toHaveValue('100.555')
+    await expectStored(id, { weightKg: 60, reps: 8, done: false })
+  })
+
+  it('keeps the message until the next edit', async () => {
+    const { user } = await refused()
+    await user.click(button('Confirm set 1'))
+    await pause()
+    message()
+
+    await user.type(reps(), '9')
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('still confirms another set', async () => {
+    const { id, user } = await refused('weight', '100.555', { count: 2 })
+
+    await user.click(button('Confirm set 2'))
+
+    await expectStored(id, { weightKg: 60, done: false }, { weightKg: 60, done: true })
+    message()
+  })
+
+  it('undoes at once, and says that the number was not saved', async () => {
+    const { id, user } = await refused('weight', '100.555', { done: true })
+
+    await user.click(button('Undo set 1'))
+
+    await expectStored(id, { weightKg: 60, done: false })
+    message()
+  })
+
+  it('confirms at once after a field that was only emptied', async () => {
+    const { id, user, field } = await refused('weight', '1')
+    await user.clear(field)
+    act(() => field.blur())
+
+    await user.click(button('Confirm set 1'))
+
+    await expectStored(id, { weightKg: 60, done: true })
+  })
+
+  it('finishes only with the second tap, and brings the set into view', async () => {
+    const { id, user, field } = await refused('weight', '100.555', { done: true })
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+
+    await user.click(button('Finish workout'))
+    await settle()
+
+    expect(today()).not.toBeInTheDocument()
+    expect(question()).not.toBeInTheDocument()
+    message()
+    expect(scrolled.mock.contexts).toEqual([field])
+
+    await user.click(button('Finish workout'))
+    await screen.findByText('Today screen')
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 60, reps: 8, done: true }])
+  })
+
+  it.each(['{Enter}', ' '])('finishes with the key %j once the message is there', async (key) => {
+    const { user } = await refused('weight', '100.555', { done: true })
+    act(() => button('Finish workout').focus())
+    message()
+
+    await user.keyboard(key)
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+  })
+
+  it("holds back a screen reader's click on Finish once", async () => {
+    await refused('weight', '100.555', { done: true })
+
+    fireEvent.click(button('Finish workout'))
+    await settle()
+    expect(today()).not.toBeInTheDocument()
+    message()
+
+    fireEvent.click(button('Finish workout'))
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+  })
+
+  it('finishes with the second tap even if the number cannot be put back at first', async () => {
+    const { id, user } = await refused('weight', '12', { done: true })
+    vi.spyOn(repo, 'putBackSet').mockRejectedValueOnce(new Error('disk full'))
+    await user.keyboard('x')
+    await screen.findByText(/^Couldn't save your last change/)
+
+    await user.click(button('Finish workout'))
+    expect(today()).not.toBeInTheDocument()
+    await user.click(button('Finish workout'))
+
+    await screen.findByText('Today screen')
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 60, done: true }])
+  })
+
+  it('finishes at once if the set with that number was deleted', async () => {
+    const { user } = await refused('weight', '100.555', { done: true, count: 2 })
+    const [first] = screen.getAllByRole('listitem')
+    fireEvent.click(button('Delete set 1'))
+    await readDialog()
+    fireEvent.click(button('Delete set'))
+    await waitFor(() => expect(first).not.toBeInTheDocument())
+    await pause()
+
+    await user.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
   })
 })
 

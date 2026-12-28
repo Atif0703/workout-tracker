@@ -3,7 +3,9 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppProviders } from '../components/AppProviders.tsx'
 import * as repo from '../db/repo.ts'
+import { toFieldText } from '../lib/units.ts'
 import { exerciseId, resetDatabase } from '../test/data.ts'
+import type { Unit } from '../types.ts'
 import { Workout } from './Workout.tsx'
 
 type Name = 'weight' | 'reps'
@@ -15,7 +17,7 @@ afterEach(() => {
 })
 
 /** The workout in a document of its own, which has its own focus, as a tab has. */
-async function openTab(id: number) {
+async function openTab(id: number, unit: Unit = 'kg') {
   const frame = document.body.appendChild(document.createElement('iframe'))
   const page = frame.contentDocument!
   const container = page.body.appendChild(page.createElement('div'))
@@ -33,26 +35,32 @@ async function openTab(id: number) {
   const tab = within(page.body)
   await tab.findByLabelText('Set 1 reps')
   const field = (name: Name) =>
-    tab.getByLabelText(name === 'weight' ? 'Set 1 weight (kg)' : 'Set 1 reps') as HTMLInputElement
+    tab.getByLabelText(name === 'weight' ? `Set 1 weight (${unit})` : 'Set 1 reps') as HTMLInputElement
 
   const enter = (name: Name) => act(() => field(name).focus())
   /** Replaces the text of the field with the focus, a character at a time. */
+  const press = (name: Name, text: string) =>
+    fireEvent.input(field(name), { target: { value: text } })
   const type = (name: Name, text: string) => {
-    for (let end = 1; end <= text.length; end++) {
-      fireEvent.input(field(name), { target: { value: text.slice(0, end) } })
-    }
+    for (let end = 1; end <= text.length; end++) press(name, text.slice(0, end))
   }
   return {
     field,
     enter,
+    press,
     type,
     empty: (name: Name) => fireEvent.input(field(name), { target: { value: '' } }),
     leave: () => act(() => (page.activeElement as HTMLElement | null)?.blur()),
     hasError: () => tab.queryByText(/^Couldn't save your last change/) !== null,
     shown: () => [field('weight').value, field('reps').value],
     hasFocus: (name: Name) => page.activeElement === field(name),
-    confirm: () =>
-      fireEvent.click(tab.getByRole('button', { name: /^(Confirm|Undo) set 1$/, hidden: true })),
+    /** Returns whether the button could do it. */
+    confirm: () => {
+      const button = tab.getByRole('button', { name: /^(Confirm|Undo) set 1$/, hidden: true })
+      const isUsable = !button.matches(':disabled, [aria-disabled=true]')
+      fireEvent.click(button)
+      return isUsable
+    },
     findUndo: () => tab.findByRole('button', { name: 'Undo set 1', hidden: true }),
   }
 }
@@ -242,6 +250,83 @@ function createRandom(seed: number) {
   }
 }
 
+type SetNumbers = Partial<Record<repo.SetNumber, number>>
+const NUMBERS = ['weightKg', 'reps'] as const
+
+/**
+ * What a tab's refused or emptied text has to go back to, worked out from what is stored
+ * before and after every write rather than from what the app remembers.
+ */
+class ExpectedUndo {
+  /** The set as it was when the edit began, with what the other tab has stored since. */
+  before: repo.StoredSet
+  /** What this edit has stored, unless the other tab has replaced it. */
+  own: SetNumbers = {}
+  /** What it had stored before the other tab replaced it. */
+  private replaced: SetNumbers = {}
+  /** The other tab has changed a number and then changed it back: nobody can tell by then. */
+  isUnclear = false
+
+  constructor(set: repo.StoredSet) {
+    this.before = set
+  }
+
+  private get filledBlank() {
+    return this.own.reps !== undefined && this.before.reps === 0
+  }
+
+  begin(set: repo.StoredSet) {
+    this.before = set
+    this.own = {}
+    this.replaced = {}
+    this.isUnclear = false
+  }
+
+  /** This tab stored these numbers. */
+  write(names: readonly repo.SetNumber[], after: repo.StoredSet) {
+    for (const name of names) {
+      this.own[name] = after[name]
+      delete this.replaced[name]
+    }
+  }
+
+  /** The other tab wrote. */
+  change(before: repo.StoredSet, after: repo.StoredSet) {
+    for (const name of NUMBERS) {
+      if (before[name] === after[name]) continue
+      if (this.replaced[name] === after[name]) this.isUnclear = true
+      if (this.own[name] === undefined) {
+        this.before = { ...this.before, [name]: after[name] }
+      } else if (this.filledBlank) {
+        // Half of what this tab filled in is not its own any more: there is no going back.
+        this.replaced = { ...this.own }
+        this.own = {}
+        this.before = after
+        return
+      } else {
+        this.replaced[name] = this.own[name]
+        delete this.own[name]
+        this.before = { ...this.before, [name]: after[name] }
+      }
+    }
+  }
+
+  /** What has to be stored once these numbers are put back. */
+  putBack(names: readonly repo.SetNumber[], set: repo.StoredSet): SetNumbers {
+    const all = this.filledBlank ? NUMBERS : names
+    const isKept = this.filledBlank && set.done
+    const expected: SetNumbers = { weightKg: set.weightKg, reps: set.reps }
+    for (const name of all) {
+      if (!isKept && this.own[name] !== undefined) expected[name] = this.before[name]
+    }
+    for (const name of all) {
+      delete this.own[name]
+      this.before = { ...this.before, [name]: expected[name] }
+    }
+    return expected
+  }
+}
+
 describe('random edits of the same set in two tabs', () => {
   // Few numbers, that start alike, so that both tabs often store the same.
   const VALID = ['8', '80', '10', '100', '12', '1', '9']
@@ -254,8 +339,11 @@ describe('random edits of the same set in two tabs', () => {
     const random = createRandom(seed)
     const pick = <T,>(from: readonly T[]) => from[Math.floor(random() * from.length)]
     const { id, stored } = await oneSet(
-      random() < 0.5 ? undefined : { weightKg: 100, reps: 5, done: random() < 0.5 },
+      // 60 kg is only shown rounded in lb.
+      random() < 0.4 ? undefined : { weightKg: pick([100, 60]), reps: 5, done: random() < 0.5 },
     )
+    const unit = pick(['kg', 'lb'] as const)
+    await repo.setUnit(unit)
     const log: string[] = []
     const problems: string[] = []
 
@@ -263,6 +351,9 @@ describe('random edits of the same set in two tabs', () => {
     let acting = 0
     let last: Promise<unknown> = Promise.resolve()
     const ownNumbers = [0, 1].map(() => ({}) as { weightKg?: number; reps?: number })
+    const first = { ...(await stored()), at: 0 }
+    const undos = [new ExpectedUndo(first), new ExpectedUndo(first)]
+    const isBlank = (set: { done: boolean; reps: number }) => !set.done && set.reps === 0
     const { updateSet, putBackSet } = repo
     function slowly<T>(write: (tab: number) => Promise<T>): Promise<T> {
       const tab = acting
@@ -284,6 +375,10 @@ describe('random edits of the same set in two tabs', () => {
         for (const name of ['weightKg', 'reps'] as const) {
           if (name in args[1] || before[name] !== after[name]) ownNumbers[tab][name] = after[name]
         }
+        // A blank set takes both numbers or none.
+        const names = isBlank(before) && !isBlank(after) ? NUMBERS : NUMBERS.filter((name) => name in args[1])
+        if (!isBlank(after)) undos[tab].write(names, { ...after, at: 0 })
+        undos[1 - tab].change({ ...before, at: 0 }, { ...after, at: 0 })
         return result
       }),
     )
@@ -297,11 +392,25 @@ describe('random edits of the same set in two tabs', () => {
             problems.push(`put back over the other tab's ${name} ${before[name]}`)
           }
         }
+        const { isUnclear } = undos[tab]
+        const expected = undos[tab].putBack(args[2]!, { ...before, at: 0 })
+        for (const name of NUMBERS) {
+          if (!isUnclear && after[name] !== expected[name]) {
+            problems.push(`${tab} put back ${name} ${after[name]}, not ${expected[name]}`)
+          }
+        }
+        if (isUnclear) undos[tab].begin({ ...after, at: 0 })
+        undos[1 - tab].change({ ...before, at: 0 }, { ...after, at: 0 })
         return result
       }),
     )
 
-    const tabs = [await openTab(id), await openTab(id)]
+    /** From here on the tab makes a new edit, which begins once its writes so far are done. */
+    function beginEdit(tab: number) {
+      last = last.then(async () => undos[tab].begin({ ...(await stored()), at: 0 }))
+    }
+
+    const tabs = [await openTab(id, unit), await openTab(id, unit)]
     /** Waits until every write has settled and was seen. */
     async function quiet() {
       let seen
@@ -317,7 +426,9 @@ describe('random edits of the same set in two tabs', () => {
       // Half of a blank set is only kept on screen.
       if (!set.done && set.reps === 0) return weight === '' || reps === ''
       return (
-        weight !== '' && Number(weight.replace(',', '.')) === set.weightKg && Number(reps) === set.reps
+        weight !== '' &&
+        Number(weight.replace(',', '.')) === Number(toFieldText(set.weightKg, unit)) &&
+        Number(reps) === set.reps
       )
     }
     let name: Name = random() < 0.5 ? 'weight' : 'reps'
@@ -334,21 +445,33 @@ describe('random edits of the same set in two tabs', () => {
         tab.leave()
       } else if (action < 0.18) {
         log.push(`${acting} confirms or undoes`)
-        tab.confirm()
+        if (tab.confirm()) beginEdit(acting)
       } else {
         const text = action < 0.6 ? pick(VALID) : action < 0.82 ? pick(REFUSED[name]) : ''
         log.push(`${acting} ${name} ${JSON.stringify(text)}`)
-        if (!tab.hasFocus(name)) tab.enter(name)
+        if (!tab.hasFocus(name)) {
+          tab.enter(name)
+          beginEdit(acting)
+        }
         if (text === '') tab.empty(name)
-        else tab.type(name, text)
+        for (let end = 1; end <= text.length; end++) {
+          tab.press(name, text.slice(0, end))
+          // What is stored may come back between two characters, or only after many.
+          if (random() < 0.3) await settle(random() * 10)
+        }
         if (random() < 0.4) {
           await quiet()
           const set = await stored()
-          const number = name === 'weight' ? set.weightKg : set.reps
+          const number = name === 'weight' ? Number(toFieldText(set.weightKg, unit)) : set.reps
           const isValid = VALID.includes(text)
           const isHalf = !set.done && set.reps === 0 && tab.shown().some((shown) => shown === '')
           if (isValid && number !== Number(text) && !tab.hasError() && !isHalf) {
             complain(`${name} ${text} is not saved, without an error`)
+          }
+          const key = name === 'weight' ? 'weightKg' : 'reps'
+          const undo = undos[acting]
+          if (!isValid && !tab.hasError() && !undo.isUnclear && set[key] !== undo.before[key]) {
+            complain(`${name} ${JSON.stringify(text)} left ${set[key]}, not ${undo.before[key]}`)
           }
         }
         if (!tab.hasFocus(name)) complain('lost the focus')

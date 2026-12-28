@@ -709,6 +709,28 @@ describe('updateSet while typing', () => {
     expect(edit).toEqual({ weightKg: { from: 123, to: 90 } })
   })
 
+  it('starts anew once another tab has changed a set filled in by the edit', async () => {
+    const id = await blankSet()
+    const edit: repo.SetEdit = {}
+    await repo.updateSet(id, { weightKg: 60 }, { edit, whole: { weightKg: 60, reps: 8 } })
+    await repo.updateSet(id, { reps: 5 })
+
+    await repo.updateSet(id, { weightKg: 70 }, { edit, whole: null })
+    expect(edit).toEqual({ weightKg: { from: 70, to: 60 } })
+
+    expect(await repo.putBackSet(id, edit, ['weightKg'])).toMatchObject({ weightKg: 60, reps: 5 })
+  })
+
+  it('still undoes one number of a set after the other was changed elsewhere', async () => {
+    const id = await blankSet()
+    await repo.updateSet(id, { weightKg: 100, reps: 5 })
+    const edit: repo.SetEdit = {}
+    await repo.updateSet(id, { weightKg: 12, reps: 6 }, { edit, whole: null })
+    await repo.updateSet(id, { reps: 9 })
+
+    expect(await repo.putBackSet(id, edit, ['weightKg'])).toMatchObject({ weightKg: 100, reps: 9 })
+  })
+
   it('stores a blank set only as a whole', async () => {
     const id = await blankSet()
     const edit: repo.SetEdit = {}
