@@ -10,15 +10,24 @@ import { Button } from './ui/button.tsx'
 interface Props {
   /** Those that can be picked. */
   exercises: Exercise[]
-  /** Those already in the workout. */
+  /** Those already in what they are picked for. */
   added: Exercise[]
+  /** What they are picked for. */
+  place?: 'workout' | 'routine'
   onPick: (exerciseId: number) => void
   /** Rejects if the exercise could not be created. */
   onCreate: (name: string) => Promise<void>
   onCancel: () => void
 }
 
-export function ExercisePicker({ exercises, added, onPick, onCreate, onCancel }: Props) {
+export function ExercisePicker({
+  exercises,
+  added,
+  place = 'workout',
+  onPick,
+  onCreate,
+  onCancel,
+}: Props) {
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState(false)
   const name = search.trim()
@@ -45,7 +54,7 @@ export function ExercisePicker({ exercises, added, onPick, onCreate, onCancel }:
           Cancel
         </Button>
       </ExerciseSearch>
-      {alreadyAdded && <p className="text-muted-foreground">Already in this workout</p>}
+      {alreadyAdded && <p className="text-muted-foreground">Already in this {place}</p>}
       {matches.length === 0 && (
         <>
           {!alreadyAdded && <p className="text-muted-foreground">No matching exercises.</p>}

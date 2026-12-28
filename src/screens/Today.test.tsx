@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppProviders } from '../components/AppProviders.tsx'
+import { db } from '../db/db.ts'
 import * as repo from '../db/repo.ts'
 import { getRestStart, startRest } from '../lib/restTimers.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
@@ -20,6 +21,10 @@ function WorkoutStub() {
   return <p>Opened workout {useParams().id}</p>
 }
 
+function RoutineStub() {
+  return <p>Editing routine {useParams().id ?? 'new'}</p>
+}
+
 function renderToday() {
   render(
     <MemoryRouter>
@@ -27,6 +32,8 @@ function renderToday() {
         <Routes>
           <Route path="/" element={<Today />} />
           <Route path="/workout/:id" element={<WorkoutStub />} />
+          <Route path="/routines/new" element={<RoutineStub />} />
+          <Route path="/routines/:id" element={<RoutineStub />} />
         </Routes>
       </AppProviders>
     </MemoryRouter>,
@@ -229,5 +236,127 @@ describe('an active workout from an earlier day', () => {
 
     expect(await resume(`Resume workout from ${dayOf(STARTED)}`)).toBeInTheDocument()
     expect(button(FRESH)).toBeInTheDocument()
+  })
+})
+
+describe('routines', () => {
+  const button = (name: string) => screen.findByRole('button', { name })
+  const REASON = 'Finish your workout to start a routine.'
+
+  /** "Legs" with Squat, last done at 100 kg, and Lunge. */
+  async function legs() {
+    await finishedWorkout([['Squat', 100, 5]])
+    const exerciseIds = [await exerciseId('Squat'), await exerciseId('Lunge')]
+    return repo.saveRoutine({ name: 'Legs', exerciseIds })
+  }
+
+  it('are explained when there are none, and can be created', async () => {
+    const user = userEvent.setup()
+    renderToday()
+
+    const section = await screen.findByRole('region', { name: 'Routines' })
+    expect(section).toHaveTextContent('Start a list of exercises in one tap.')
+    await user.click(screen.getByRole('link', { name: 'New routine' }))
+
+    expect(screen.getByText('Editing routine new')).toBeInTheDocument()
+  })
+
+  it('begin with examples on request', async () => {
+    const user = userEvent.setup()
+    renderToday()
+
+    await user.click(await button('Add examples'))
+
+    expect(await button('Start Push day')).toBeInTheDocument()
+    expect(await button('Start Pull day')).toBeInTheDocument()
+    expect(await button('Start Leg day')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Routines' })).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Add examples' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New routine' })).toBeInTheDocument()
+  })
+
+  it('say so when the examples cannot be added', async () => {
+    vi.spyOn(repo, 'addExampleRoutines').mockRejectedValue(new Error('full'))
+    const user = userEvent.setup()
+    renderToday()
+
+    await user.click(await button('Add examples'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't add the examples.")
+  })
+
+  it('start a workout with their exercises, filled in from last time', async () => {
+    await legs()
+    const user = userEvent.setup()
+    renderToday()
+    expect(await screen.findByText('Squat, Lunge')).toBeInTheDocument()
+
+    await user.click(await button('Start Legs'))
+
+    const active = (await repo.getActiveWorkout())!
+    expect(await screen.findByText(`Opened workout ${active.id}`)).toBeInTheDocument()
+    expect(await repo.getWorkoutSets(active.id)).toMatchObject([
+      { exerciseId: await exerciseId('Squat'), weightKg: 100, reps: 5, done: false },
+      { exerciseId: await exerciseId('Lunge'), reps: 0, done: false },
+    ])
+  })
+
+  it('start once on a double tap, which presses nothing on the workout screen', async () => {
+    await legs()
+    const start = vi.spyOn(repo, 'startWorkout')
+    renderToday()
+    const control = await button('Start Legs')
+
+    tapAt(control, { time: 1000 })
+    tapAt(control, { time: 1200 })
+
+    expect(tapAt(await screen.findByText(/^Opened workout /), { time: 1400 })).toBe(false)
+    expect(start).toHaveBeenCalledOnce()
+  })
+
+  it('stay on this screen and say so when one cannot be started, then can be', async () => {
+    await legs()
+    vi.spyOn(repo, 'startWorkout').mockRejectedValueOnce(new Error('full'))
+    const user = userEvent.setup()
+    renderToday()
+
+    await user.click(await button('Start Legs'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't start Legs. Please try again.",
+    )
+    expect(await repo.getActiveWorkout()).toBeUndefined()
+
+    await user.click(await button('Start Legs'))
+    expect(await screen.findByText(/^Opened workout /)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['today', 0],
+    ['days ago', 3 * 24 * 60 * 60 * 1000],
+  ])('cannot start during a workout from %s, but can be edited', async (_, age) => {
+    const id = await legs()
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now - age)
+    await repo.startWorkout()
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const user = userEvent.setup()
+    renderToday()
+
+    expect(await button('Start Legs')).toBeDisabled()
+    expect(await button('Start Legs')).toHaveAccessibleDescription(REASON)
+    expect(screen.getByText(REASON)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New routine' })).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Edit Legs' }))
+
+    expect(screen.getByText(`Editing routine ${id}`)).toBeInTheDocument()
+  })
+
+  it('leave out exercises that no longer exist', async () => {
+    await db.routines.add({ name: 'Old', exerciseIds: [9999, await exerciseId('Dip')] })
+    await db.routines.add({ name: 'Older', exerciseIds: [9999] })
+    renderToday()
+
+    expect(await screen.findByText('Dip')).toBeInTheDocument()
+    expect(screen.getByText('No exercises')).toBeInTheDocument()
   })
 })

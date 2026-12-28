@@ -1,4 +1,5 @@
-import { HashRouter, Route, Routes, useLocation } from 'react-router'
+import { useState } from 'react'
+import { createHashRouter, Route, RouterProvider, Routes, useLocation } from 'react-router'
 import { AppProviders } from './components/AppProviders.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary.tsx'
 import { NavBar } from './components/NavBar.tsx'
@@ -6,6 +7,7 @@ import { OpenDatabase } from './components/OpenDatabase.tsx'
 import { ExerciseDetail } from './screens/ExerciseDetail.tsx'
 import { Exercises } from './screens/Exercises.tsx'
 import { History } from './screens/History.tsx'
+import { RoutineEditor } from './screens/RoutineEditor.tsx'
 import { Settings } from './screens/Settings.tsx'
 import { Today } from './screens/Today.tsx'
 import { Workout } from './screens/Workout.tsx'
@@ -23,21 +25,27 @@ function Screens() {
         <Route path="/history" element={<History />} />
         <Route path="/exercises" element={<Exercises />} />
         <Route path="/exercises/:id" element={<ExerciseDetail />} />
+        <Route path="/routines/new" element={<RoutineEditor />} />
+        <Route path="/routines/:id" element={<RoutineEditor />} />
         <Route path="/settings" element={<Settings />} />
       </Routes>
     </ErrorBoundary>
   )
 }
 
-export default function App() {
+function Layout() {
   return (
-    <HashRouter>
-      <AppProviders>
-        <main className="mx-auto max-w-2xl pt-[calc(1.25rem+env(safe-area-inset-top))] pr-[calc(var(--gutter)+env(safe-area-inset-right))] pb-[calc(var(--nav-height)+1.25rem+env(safe-area-inset-bottom))] pl-[calc(var(--gutter)+env(safe-area-inset-left))]">
-          <Screens />
-        </main>
-        <NavBar />
-      </AppProviders>
-    </HashRouter>
+    <AppProviders>
+      <main className="mx-auto max-w-2xl pt-[calc(1.25rem+env(safe-area-inset-top))] pr-[calc(var(--gutter)+env(safe-area-inset-right))] pb-[calc(var(--nav-height)+1.25rem+env(safe-area-inset-bottom))] pl-[calc(var(--gutter)+env(safe-area-inset-left))]">
+        <Screens />
+      </main>
+      <NavBar />
+    </AppProviders>
   )
+}
+
+export default function App() {
+  // Not a HashRouter, which has no way to hold up leaving a screen: see useLeaveQuestion.
+  const [router] = useState(() => createHashRouter([{ path: '*', element: <Layout /> }]))
+  return <RouterProvider router={router} />
 }

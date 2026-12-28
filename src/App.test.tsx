@@ -6,6 +6,7 @@ import { db } from './db/db.ts'
 import * as repo from './db/repo.ts'
 import * as reload from './lib/reload.ts'
 import { resetDatabase } from './test/data.ts'
+import { readDialog } from './test/dialog.ts'
 
 describe('App', () => {
   beforeEach(() => {
@@ -27,6 +28,8 @@ describe('App', () => {
     ['#/exercises', 'Exercises'],
     ['#/exercises/1', 'Exercise'],
     ['#/settings', 'Settings'],
+    ['#/routines/new', 'New routine'],
+    ['#/routines/1', 'Edit routine'],
   ])('shows the screen for %s', (hash, heading) => {
     window.location.hash = hash
 
@@ -44,6 +47,32 @@ describe('App', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'History' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: 'Today' })).not.toHaveAttribute('aria-current')
+  })
+})
+
+describe('an unsaved routine', () => {
+  beforeEach(resetDatabase)
+
+  it("is not lost by the browser's back without a question", async () => {
+    window.location.hash = '#/'
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('link', { name: 'New routine' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Routine name' }), 'Legs')
+
+    window.history.back()
+    await readDialog()
+    // The address is that of the screen again.
+    await waitFor(() => expect(window.location.hash).toBe('#/routines/new'))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('textbox', { name: 'Routine name' })).toHaveValue('Legs')
+
+    window.history.back()
+    await readDialog()
+    await user.click(screen.getByRole('button', { name: 'Leave' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument()
+    expect(window.location.hash).toBe('#/')
   })
 })
 

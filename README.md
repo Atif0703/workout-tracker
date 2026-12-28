@@ -5,6 +5,7 @@ A small app for logging sets and reps at the gym, one-handed on a phone.
 **Open the app: https://atif0703.github.io/workout-tracker/**
 
 - Start a workout, add exercises and tick off each set. Weight and reps are filled in from last time.
+- Save routines such as "Push day" and start one in one tap.
 - A rest timer starts after each set.
 - Each exercise shows your recent sessions and a chart of your progress.
 - It works offline and can be installed on a phone's home screen.
