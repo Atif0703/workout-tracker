@@ -74,8 +74,10 @@ describe('the weight unit', () => {
 
     await user.click(await radio('lb'))
 
-    await waitFor(async () => expect(await repo.getUnit()).toBe('lb'))
-    expect(await radio('lb')).toBeChecked()
+    // The screen follows what is stored, so by the time it shows lb that is saved. The other
+    // way around, it may not have read it yet.
+    await waitFor(async () => expect(await radio('lb')).toBeChecked())
+    expect(await repo.getUnit()).toBe('lb')
     unmount()
     renderSettings()
     expect(await radio('lb')).toBeChecked()
