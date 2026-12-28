@@ -344,15 +344,17 @@ describe('a number that turns out to be no good', () => {
     ['weight', '1,000'],
     ['reps', over],
     ['reps', '8.5'],
-  ])('leaves a confirmed set as it was, with %s %j still shown', async (name, text) => {
+  ])('leaves a confirmed set as it was, and shows it on leaving %s %j', async (name, text) => {
     const { id, user, view } = await squat()
 
     await user.type(field(name), text)
 
     await expectStored(id, { weightKg: 100, reps: 5, done: true })
-    act(() => field(name).blur())
     expect(field(name)).toHaveValue(text)
     expect(field(name)).toHaveAttribute('aria-invalid', 'true')
+    act(() => field(name).blur())
+    expect(field(name)).toHaveValue(name === 'weight' ? '100' : '5')
+    expect(field(name)).not.toHaveAttribute('aria-invalid', 'true')
 
     view.unmount()
     renderWorkout(id)
@@ -376,11 +378,11 @@ describe('a number that turns out to be no good', () => {
     const slow = () => new Promise((resolve) => setTimeout(resolve, 50))
     vi.spyOn(repo, 'updateSet').mockImplementation(async (...change) => {
       await slow()
-      await updateSet(...change)
+      return updateSet(...change)
     })
     vi.spyOn(repo, 'putBackSet').mockImplementation(async (...change) => {
       await slow()
-      await putBackSet(...change)
+      return putBackSet(...change)
     })
     for (const text of ['1', '12', '123', '1234', over]) {
       fireEvent.change(weight(), { target: { value: text } })
@@ -454,7 +456,57 @@ describe('a number that turns out to be no good', () => {
     await user.type(reps(), '8')
 
     await expectStored(id, { weightKg: 100, reps: 8, done: true })
-    expect(weight()).toHaveValue(over)
+    expect(weight()).toHaveValue('100')
+  })
+
+  it.each([
+    ['weight', over, 'The most you can enter is 9999.'],
+    ['weight', '100.555', 'Use at most 2 decimals, such as 77.25.'],
+    ['weight', '1,000', 'Use at most 2 decimals, such as 77.25.'],
+    ['weight', '8x', 'Type a number, such as 77.5.'],
+    ['weight', '-5', 'Type a number, such as 77.5.'],
+    ['reps', over, 'The most you can enter is 9999.'],
+    ['reps', '8.5', 'Type a whole number, such as 8.'],
+    ['reps', '8x', 'Type a whole number, such as 8.'],
+    ['reps', '0', 'Reps must be at least 1.'],
+  ])('says why %s %j is refused, and after leaving that it was not saved', async (...row) => {
+    const [name, text, reason] = row
+    const { user } = await squat()
+    await user.type(field(name), text)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(reason)
+    expect(field(name)).toHaveAccessibleDescription(reason)
+
+    // Straight into the other field, which is no edit yet.
+    await user.click(field(name === 'weight' ? 'reps' : 'weight'))
+    const left = `Not saved. The set still has ${name === 'weight' ? '100 kg' : '5 reps'}.`
+    expect(screen.getByRole('alert')).toHaveTextContent(left)
+    expect(field(name)).toHaveAccessibleDescription(left)
+
+    await user.keyboard('7')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(field(name)).not.toHaveAccessibleDescription()
+  })
+
+  it('says nothing about a field that is only emptied, or entered and left', async () => {
+    const { user } = await squat()
+    await user.click(weight())
+    await user.keyboard('{Backspace}')
+    await user.click(reps())
+    act(() => reps().blur())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('leaves it to the save error to speak when it could not be put back', async () => {
+    const { user } = await squat()
+    vi.spyOn(repo, 'putBackSet').mockRejectedValue(new Error('disk full'))
+    await user.type(weight(), over)
+    await screen.findByText(/^Couldn't save your last change/)
+
+    act(() => weight().blur())
+
+    expect(weight()).toHaveValue('100')
+    expect(screen.queryByText(/^Not saved/)).not.toBeInTheDocument()
   })
 
   it('puts back a weight that is only shown rounded exactly', async () => {
@@ -471,7 +523,7 @@ describe('a number that turns out to be no good', () => {
     await expectStored(id, { weightKg: 60 })
   })
 
-  it('stays when a blank set is left with it, until the screen is opened again', async () => {
+  it('goes when a blank set is left with it, and the other number stays as typed', async () => {
     const id = await workoutWith('Squat')
     const user = userEvent.setup()
     const view = renderWorkout(id)
@@ -480,8 +532,9 @@ describe('a number that turns out to be no good', () => {
     await expectStored(id, { weightKg: 0, reps: 0 })
 
     act(() => weight().blur())
-    expect(weight()).toHaveValue(over)
+    expect(weight()).toHaveValue('')
     expect(reps()).toHaveValue('8')
+    expect(screen.getByRole('alert')).toHaveTextContent('Not saved. The set has no weight yet.')
     view.unmount()
     renderWorkout(id)
     expect(await findReps()).toHaveValue('')
@@ -585,7 +638,7 @@ describe('emptying a field', () => {
     const { putBackSet } = repo
     vi.spyOn(repo, 'putBackSet').mockImplementation(async (...undo) => {
       await new Promise<void>((resolve) => (finish = resolve))
-      await putBackSet(...undo)
+      return putBackSet(...undo)
     })
     await user.click(weight())
     await press(BACKSPACES)
@@ -1696,7 +1749,7 @@ describe('a change made in another tab', () => {
     expect(reps()).toHaveValue('9')
   })
 
-  it.each(['62.', '62,5', '1,000'])('is not mistaken for this field\'s own %j', async (text) => {
+  it.each(['62.', '62,5', '1,00'])('is not mistaken for this field\'s own %j', async (text) => {
     const id = await squatSet()
     const user = userEvent.setup()
     renderWorkout(id)

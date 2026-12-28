@@ -7,15 +7,16 @@ import { ExercisePicker } from '../components/ExercisePicker.tsx'
 import { RestTimer } from '../components/RestTimer.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { SetItem } from '../components/SetItem.tsx'
-import { SetRow, type SetPatch } from '../components/SetRow.tsx'
+import { SetRow } from '../components/SetRow.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { useConfirm, type ConfirmOptions } from '../components/useConfirm.ts'
 import { useFinishWorkout } from '../components/useFinishWorkout.ts'
 import { useGoBack } from '../components/useGoBack.ts'
 import { useIsHere } from '../components/useIsHere.ts'
 import { useLocalDay } from '../components/useLocalDay.ts'
+import type { WriteSet } from '../components/useSetFields.ts'
+import { nextMoment } from '../db/moment.ts'
 import * as repo from '../db/repo.ts'
-import type { SetUndo } from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
 import { dateLabels, dayLabel, localDay } from '../lib/format.ts'
 import { normalizeName } from '../lib/names.ts'
@@ -33,6 +34,7 @@ export function Workout() {
 
 /** Returns null if there is no such workout. */
 async function loadWorkout(id: number) {
+  const readAt = nextMoment()
   // IndexedDB rejects keys such as NaN, so don't ask for them.
   const workout = Number.isSafeInteger(id) ? await repo.getWorkout(id) : undefined
   if (!workout) return null
@@ -42,7 +44,7 @@ async function loadWorkout(id: number) {
     repo.listExercises(),
     repo.getUnit(),
   ])
-  return { workout, sets, exercises, unit }
+  return { workout, sets, exercises, unit, readAt }
 }
 
 /** Sets per exercise, in the order each exercise first appears. */
@@ -132,7 +134,7 @@ function WorkoutScreen({ id }: { id: number }) {
     )
   }
 
-  const { workout, sets, exercises, unit } = data
+  const { workout, sets, exercises, unit, readAt } = data
   const isFinished = workout.finishedAt !== null
   const names = new Map(exercises.map((exercise) => [exercise.id, exercise.name]))
   const groups = groupByExercise(sets)
@@ -182,26 +184,16 @@ function WorkoutScreen({ id }: { id: number }) {
     setUnsaved((current) => new Set([...current].filter((key) => key !== deletion)))
   }
 
-  function putBackSet(setId: number, undo: SetUndo) {
-    forgetDeletion(setId)
-    const keys = setKeys(setId, Object.keys(undo))
-    const write = () => repo.putBackSet(setId, undo)
-    return attempt(keys, write, Object.fromEntries(keys.map((key) => [key, write])))
-  }
-
-  function saveSet(setId: number, patch: SetPatch) {
-    forgetDeletion(setId)
-    return attempt(
-      setKeys(setId, Object.keys(patch)),
-      () => repo.updateSet(setId, patch),
-      Object.fromEntries(
-        Object.entries(patch).map(([field, value]) => [
-          `${setId}:${field}`,
-          () => repo.updateSet(setId, { [field]: value }),
-        ]),
-      ),
-    )
-  }
+  const saveSet =
+    (setId: number): WriteSet =>
+    (keys, write) => {
+      forgetDeletion(setId)
+      return attempt(
+        setKeys(setId, keys),
+        () => write(keys),
+        Object.fromEntries(keys.map((key) => [`${setId}:${key}`, () => write([key])])),
+      )
+    }
 
   /** Repeats the writes that failed. Resolves to whether everything is saved. */
   async function saveEverything() {
@@ -379,8 +371,8 @@ function WorkoutScreen({ id }: { id: number }) {
                     set={set}
                     number={index + 1}
                     unit={unit}
-                    onSave={(patch) => saveSet(set.id, patch)}
-                    onPutBack={(undo) => putBackSet(set.id, undo)}
+                    readAt={readAt}
+                    onWrite={saveSet(set.id)}
                     onConfirm={() => {
                       if (!isFinished) beginRest()
                     }}

@@ -4,6 +4,7 @@ import { normalizeName } from '../lib/names.ts'
 import { MAX_AMOUNT } from '../lib/validate.ts'
 import type { Exercise, Routine, Session, SetEntry, Unit, Workout } from '../types.ts'
 import { db } from './db.ts'
+import { nextMoment } from './moment.ts'
 import { EXAMPLE_ROUTINES } from './seed.ts'
 
 /** The database could not be read, or not even opened. */
@@ -172,31 +173,90 @@ export function addSet(workoutId: number, exerciseId: number): Promise<number> {
   })
 }
 
-export async function updateSet(
-  id: number,
-  patch: Partial<Pick<SetEntry, 'weightKg' | 'reps' | 'done'>>,
-): Promise<void> {
-  await db.sets.update(id, patch)
-}
+export type SetNumber = 'weightKg' | 'reps'
 
-/** Numbers of a set to go back to: `to`, from one of those written over it since. */
-export type SetUndo = Partial<Record<'weightKg' | 'reps', { from: number[]; to: number }>>
+/** What is stored of a set, and at which moment it was. */
+export type StoredSet = Pick<SetEntry, SetNumber | 'done'> & { at: number }
+
+/** For each number that an edit has stored: that number, and the one that it replaced. */
+export type SetEdit = Partial<Record<SetNumber, { from: number; to: number }>>
+
+const SET_NUMBERS: SetNumber[] = ['weightKg', 'reps']
+
+/** Whether a set has no numbers yet. */
+export const isBlankSet = (set: Pick<SetEntry, 'reps' | 'done'>) => !set.done && set.reps === 0
+
+const toStored = ({ weightKg, reps, done }: SetEntry): StoredSet => ({
+  weightKg,
+  reps,
+  done,
+  at: nextMoment(),
+})
 
 /**
- * Undoes writes of a set, unless one of the numbers is someone else's by now, or a set that
- * was confirmed meanwhile would lose its reps.
+ * Changes a set and returns what is stored then, or undefined if the set is gone. For numbers
+ * being typed, `edit` is kept up to date with how to undo them, and a blank set takes only
+ * `whole`, both its numbers, or nothing: one number alone is not a set.
  */
-export async function putBackSet(id: number, undo: SetUndo): Promise<void> {
-  const { weightKg, reps } = undo
-  await db.sets
-    .where('id')
-    .equals(id)
-    .modify((set) => {
-      if (weightKg && !weightKg.from.includes(set.weightKg)) return
-      if (reps && (!reps.from.includes(set.reps) || (set.done && reps.to === 0))) return
-      if (weightKg) set.weightKg = weightKg.to
-      if (reps) set.reps = reps.to
-    })
+export async function updateSet(
+  id: number,
+  patch: Partial<Pick<SetEntry, SetNumber | 'done'>>,
+  typing?: { edit: SetEdit; whole: Pick<SetEntry, SetNumber> | null },
+): Promise<StoredSet | undefined> {
+  const written: SetEdit = {}
+  const stored = await db.transaction('rw', db.sets, async () => {
+    const set = await db.sets.get(id)
+    if (!set) return undefined
+
+    let changes = patch
+    if (typing && isBlankSet(set)) {
+      if (!typing.whole) return toStored(set)
+      changes = { ...patch, ...typing.whole }
+    }
+    await db.sets.update(id, changes)
+    for (const name of SET_NUMBERS) {
+      const number = changes[name]
+      if (number === undefined) continue
+      // Unless the edit stored it itself, the number replaced is the one to go back to.
+      const own = typing?.edit[name]
+      written[name] = { from: number, to: own?.from === set[name] ? own.to : set[name] }
+    }
+    return toStored({ ...set, ...changes })
+  })
+  // Only now is it certain. A later write reads this after it has seen this one.
+  if (typing) Object.assign(typing.edit, written)
+  return stored
+}
+
+/**
+ * Undoes what an edit stored of these numbers, and ends it for them. A set that was blank goes
+ * back to that as a whole. Nothing changes if one of the numbers is someone else's by now, or if
+ * a set that was confirmed meanwhile would lose its reps. Returns what is stored then.
+ */
+export async function putBackSet(
+  id: number,
+  edit: SetEdit,
+  names: SetNumber[] = SET_NUMBERS,
+): Promise<StoredSet | undefined> {
+  let ended = names
+  const stored = await db.transaction('rw', db.sets, async () => {
+    const set = await db.sets.get(id)
+    if (!set) return undefined
+
+    const wasBlank = edit.reps?.to === 0
+    if (wasBlank) ended = SET_NUMBERS
+    const changes: Partial<Record<SetNumber, number>> = {}
+    for (const name of ended) {
+      const undo = edit[name]
+      if (!undo) continue
+      if (undo.from !== set[name] || (wasBlank && set.done)) return toStored(set)
+      changes[name] = undo.to
+    }
+    await db.sets.update(id, changes)
+    return toStored({ ...set, ...changes })
+  })
+  for (const name of ended) delete edit[name]
+  return stored
 }
 
 /** A finished workout left without any set is deleted too. */

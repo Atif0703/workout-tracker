@@ -641,7 +641,7 @@ describe('putBackSet', () => {
   it('restores what was there before the values written since', async () => {
     const id = await set({ weightKg: 1234, reps: 5, done: true })
 
-    await repo.putBackSet(id, { weightKg: { from: [1, 12, 123, 1234], to: 100 } })
+    await repo.putBackSet(id, { weightKg: { from: 1234, to: 100 } })
 
     expect(await stored(id)).toMatchObject({ weightKg: 100, reps: 5, done: true })
   })
@@ -650,8 +650,8 @@ describe('putBackSet', () => {
     const id = await set({ weightKg: 1234, reps: 7, done: false })
 
     await repo.putBackSet(id, {
-      weightKg: { from: [1234], to: 0 },
-      reps: { from: [1, 12], to: 0 },
+      weightKg: { from: 1234, to: 0 },
+      reps: { from: 12, to: 0 },
     })
 
     expect(await stored(id)).toMatchObject({ weightKg: 1234, reps: 7 })
@@ -660,12 +660,76 @@ describe('putBackSet', () => {
   it('never empties a confirmed set', async () => {
     const id = await set({ weightKg: 60, reps: 12, done: true })
 
-    await repo.putBackSet(id, { reps: { from: [12], to: 0 } })
+    await repo.putBackSet(id, { reps: { from: 12, to: 0 } })
 
     expect(await stored(id)).toMatchObject({ reps: 12 })
   })
 
+  it('goes back once only, and says what is stored', async () => {
+    const id = await set({ weightKg: 80, reps: 5, done: true })
+    const edit = { weightKg: { from: 80, to: 100 } }
+    expect(await repo.putBackSet(id, edit)).toMatchObject({ weightKg: 100, reps: 5, done: true })
+    await repo.updateSet(id, { weightKg: 80 })
+
+    expect(await repo.putBackSet(id, edit)).toMatchObject({ weightKg: 80 })
+  })
+
+  it('says what is stored when it changes nothing', async () => {
+    const id = await set({ weightKg: 60, reps: 12, done: true })
+    expect(await repo.putBackSet(id, { reps: { from: 9, to: 5 } })).toMatchObject({
+      weightKg: 60,
+      reps: 12,
+      done: true,
+    })
+  })
+
   it('does nothing for a set that is gone', async () => {
-    await expect(repo.putBackSet(9999, { reps: { from: [1], to: 5 } })).resolves.toBeUndefined()
+    await expect(repo.putBackSet(9999, { reps: { from: 1, to: 5 } })).resolves.toBeUndefined()
+  })
+})
+
+describe('updateSet while typing', () => {
+  async function blankSet() {
+    return repo.addSet(await repo.startWorkout(), await exerciseId('Squat'))
+  }
+
+  it('remembers the number from before the edit, which may come from another tab', async () => {
+    const id = await blankSet()
+    await repo.updateSet(id, { weightKg: 100, reps: 5 })
+    const edit: repo.SetEdit = {}
+    await repo.updateSet(id, { weightKg: 1 }, { edit, whole: null })
+    await repo.updateSet(id, { weightKg: 12 }, { edit, whole: null })
+    expect(edit).toEqual({ weightKg: { from: 12, to: 100 } })
+
+    await repo.updateSet(id, { weightKg: 90 })
+    await repo.updateSet(id, { weightKg: 123 }, { edit, whole: null })
+
+    expect(edit).toEqual({ weightKg: { from: 123, to: 90 } })
+  })
+
+  it('stores a blank set only as a whole', async () => {
+    const id = await blankSet()
+    const edit: repo.SetEdit = {}
+    expect(await repo.updateSet(id, { reps: 8 }, { edit, whole: null })).toMatchObject({ reps: 0 })
+    expect(edit).toEqual({})
+
+    const whole = { weightKg: 60, reps: 8 }
+    expect(await repo.updateSet(id, { weightKg: 60 }, { edit, whole })).toMatchObject(whole)
+    expect(edit).toEqual({ weightKg: { from: 60, to: 0 }, reps: { from: 8, to: 0 } })
+  })
+
+  it('remembers nothing of a write that failed', async () => {
+    const id = await blankSet()
+    await repo.updateSet(id, { weightKg: 100, reps: 5 })
+    const fail = () => {
+      throw new Error('disk full')
+    }
+    db.sets.hook('updating', fail)
+    const edit: repo.SetEdit = {}
+
+    await expect(repo.updateSet(id, { reps: 8 }, { edit, whole: null })).rejects.toThrow()
+
+    db.sets.hook('updating').unsubscribe(fail)
+    expect(edit).toEqual({})
   })
 })

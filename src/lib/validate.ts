@@ -34,3 +34,16 @@ export function parseSet(
   }
   return parsed
 }
+
+/** Says what is wrong with a text that parseSet does not take, other than an empty one. */
+export function whyRefused(field: 'weight' | 'reps', text: string): string {
+  if (isTooMuch(text)) return `The most you can enter is ${MAX_AMOUNT}.`
+  if (field === 'reps') {
+    return WHOLE_NUMBER.test(text.trim())
+      ? 'Reps must be at least 1.'
+      : 'Type a whole number, such as 8.'
+  }
+  return /^\d*[.,]\d{3,}$/.test(text.trim())
+    ? 'Use at most 2 decimals, such as 77.25.'
+    : 'Type a number, such as 77.5.'
+}
