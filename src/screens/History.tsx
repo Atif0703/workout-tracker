@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { MonthCalendar } from '../components/MonthCalendar.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
@@ -40,6 +40,11 @@ export function History() {
   const chosen = params.get('day')
   const selected = chosen !== null && counts.has(chosen) ? chosen : null
   const shown = selected ? rows?.filter(({ day }) => day === selected) : rows
+
+  const isGone = data !== undefined && chosen !== null && selected === null
+  useEffect(() => {
+    if (isGone) setParams({}, { replace: true })
+  }, [isGone, setParams])
 
   const select = (day: string | null) => setParams(day ? { day } : {}, { replace: true })
 

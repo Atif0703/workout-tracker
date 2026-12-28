@@ -850,3 +850,33 @@ describe('setExerciseNote', () => {
     expect(() => parseBackup(backup)).not.toThrow()
   })
 })
+
+describe('editExerciseNote', () => {
+  it('decides by the note that is stored, and returns what is then', async () => {
+    const id = await exerciseId('Squat')
+    await repo.setExerciseNote(id, 'Seat 4')
+    const seen: string[] = []
+
+    const kept = await repo.editExerciseNote(id, (stored) => {
+      seen.push(stored)
+      return null
+    })
+    const changed = await repo.editExerciseNote(id, (stored) => ` ${stored}, slow `)
+
+    expect(seen).toEqual(['Seat 4'])
+    expect(kept?.note).toBe('Seat 4')
+    expect(changed?.note).toBe('Seat 4, slow')
+    expect(changed!.at).toBeGreaterThan(kept!.at)
+    expect((await repo.getExercise(id))?.note).toBe('Seat 4, slow')
+  })
+
+  it('sees every earlier write, and has an empty text for no note', async () => {
+    const id = await exerciseId('Squat')
+    const add = (text: string) => repo.editExerciseNote(id, (stored) => stored + text)
+
+    await Promise.all(['a', 'b', 'c'].map(add))
+
+    expect((await repo.getExercise(id))?.note).toBe('abc')
+    expect(await repo.editExerciseNote(99_999, () => 'x')).toBeUndefined()
+  })
+})

@@ -1,7 +1,7 @@
 import { Check, X } from 'lucide-react'
 import * as m from 'motion/react-m'
-import { useId, useState, type MouseEvent } from 'react'
-import { compareParts, compareSets } from '../lib/compare.ts'
+import { Fragment, useId, useState, type MouseEvent } from 'react'
+import { compareParts, SAME } from '../lib/compare.ts'
 import { createDoubleTapGuard } from '../lib/doubleTap.ts'
 import { cn } from '../lib/utils.ts'
 import type { SetEntry, Unit } from '../types.ts'
@@ -133,16 +133,16 @@ export function SetRow({
 /** Not announced, as it changes with every digit that is typed. */
 function Difference({ set, before, unit }: Required<Pick<Props, 'set' | 'before' | 'unit'>>) {
   const { weight, reps } = compareParts(set, before, unit)
+  const parts = [weight, reps].filter((part) => part !== null)
   return (
     <p className="col-start-2 -col-end-1 px-1 pb-0.5 text-sm text-muted-foreground tabular-nums">
-      {weight ? (
-        <>
-          <span className={cn(weight.startsWith('+') && 'font-semibold text-primary')}>{weight}</span>
-          {reps && `, ${reps}`}
-        </>
-      ) : (
-        compareSets(set, before, unit)
-      )}
+      {parts.length === 0 && SAME}
+      {parts.map((part, index) => (
+        <Fragment key={part}>
+          {index > 0 && ', '}
+          <span className={cn(part.startsWith('+') && 'font-semibold text-primary')}>{part}</span>
+        </Fragment>
+      ))}
     </p>
   )
 }

@@ -138,13 +138,20 @@ describe('the difference of a set', () => {
     await waitFor(() => expect(item).not.toHaveTextContent('Same as last time'))
   })
 
-  it('has more weight in lime, and less in the color of the rest', async () => {
-    await workout(at(19), [[100, 5], [100, 5]])
-    renderWorkout(await active([[102.5, 4], [97.5, 5]]))
+  it('has each gain in lime, and the rest in one color', async () => {
+    await workout(at(19), [[100, 5], [100, 5], [100, 5], [0, 10], [100, 5]])
+    renderWorkout(await active([[102.5, 4], [97.5, 7], [100, 8], [0, 14], [100, 5]]))
 
-    expect(await screen.findByText('+2.5 kg')).toHaveClass('text-primary')
-    expect(screen.getByText('−2.5 kg')).not.toHaveClass('text-primary')
-    expect(screen.getByText('−2.5 kg').closest('[class*=danger]')).toBeNull()
+    await findCard()
+    for (const gain of ['+2.5 kg', '+2 reps', '+3 reps', '+4 reps']) {
+      expect(screen.getByText(gain)).toHaveClass('text-primary')
+    }
+    for (const other of ['−1 rep', '−2.5 kg', 'Same as last time']) {
+      expect(screen.getByText(other).closest('.text-primary, [class*=danger]')).toBeNull()
+    }
+    const [first, second] = await items()
+    expect(first).toHaveTextContent('+2.5 kg, −1 rep')
+    expect(second).toHaveTextContent('−2.5 kg, +2 reps')
   })
 
   it('follows what is typed, keeps its line, and is not announced', async () => {

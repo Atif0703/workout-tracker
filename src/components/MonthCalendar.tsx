@@ -159,6 +159,8 @@ function Day({ day, count, isToday, isSelected, onPress }: DayProps) {
         count > 0 && 'bg-primary/15 pb-1.5 font-bold text-foreground',
         isToday && 'border-foreground',
         isSelected && 'bg-foreground text-background',
+        // Sets the frame apart from the filling.
+        isToday && isSelected && 'inset-ring-2 inset-ring-background',
       )}
     >
       {Number(day.slice(-2))}

@@ -9,6 +9,9 @@ export const MAX_AMOUNT = 9999
 /** The most characters that the note of an exercise can have. */
 export const MAX_NOTE = 1000
 
+/** A note as it is stored. One longer than its field takes is cut, as no backup could hold it. */
+export const trimNote = (text: string) => text.trim().slice(0, MAX_NOTE).trimEnd()
+
 /** Whether this is a number, but more than can be entered. */
 export const isTooMuch = (text: string) =>
   WEIGHT.test(text.trim()) && Number(text.trim().replace(',', '.')) > MAX_AMOUNT

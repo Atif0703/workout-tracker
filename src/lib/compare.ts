@@ -1,6 +1,9 @@
 import type { SetEntry, Unit } from '../types.ts'
 import { toFieldText } from './units.ts'
 
+/** The text for two equal sets. */
+export const SAME = 'Same as last time'
+
 type Amounts = Pick<SetEntry, 'weightKg' | 'reps'>
 
 /** With its sign: a real minus, which is as wide as the plus and is read out as one. */
@@ -26,5 +29,5 @@ export function compareParts(now: Amounts, before: Amounts, unit: Unit) {
 export function compareSets(now: Amounts, before: Amounts | undefined, unit: Unit): string | null {
   if (!before) return null
   const { weight, reps } = compareParts(now, before, unit)
-  return [weight, reps].filter((part) => part !== null).join(', ') || 'Same as last time'
+  return [weight, reps].filter((part) => part !== null).join(', ') || SAME
 }

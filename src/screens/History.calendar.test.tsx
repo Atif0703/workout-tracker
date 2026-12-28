@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { useEffect } from 'react'
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppProviders } from '../components/AppProviders.tsx'
 import { NavBar } from '../components/NavBar.tsx'
@@ -33,10 +34,26 @@ async function workout(startedAt: number, finishedAt: number | null = startedAt 
   return workoutId
 }
 
+let address: string
+let visits: number
+
+/** Keeps the address, and the number of entries that the history has. */
+function Address() {
+  const { pathname, search, key } = useLocation()
+  const type = useNavigationType()
+  useEffect(() => {
+    address = pathname + search
+    if (type === 'PUSH') visits += 1
+  }, [pathname, search, key, type])
+  return null
+}
+
 function renderHistory() {
+  visits = 1
   render(
     <MemoryRouter initialEntries={['/history']}>
       <AppProviders>
+        <Address />
         <Routes>
           <Route path="/history" element={<History />} />
           <Route path="/workout/:id" element={<Workout />} />
@@ -223,6 +240,8 @@ describe('choosing a day', () => {
     )
     expect(rows()).toHaveLength(1)
     expect(within(await findCalendar(2027, 0)).getAllByRole('button')).toEqual([day(2027, 0, 2)])
+    await waitFor(() => expect(address).toBe('/history'))
+    expect(visits).toBe(1)
   })
 
   it('returns to all when that workout is deleted on its own screen', async () => {
@@ -241,5 +260,8 @@ describe('choosing a day', () => {
     await findCalendar(2027, 0)
     expect(rows()).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument()
+    await waitFor(() => expect(address).toBe('/history'))
+    // Only the workout was added to it.
+    expect(visits).toBe(2)
   })
 })

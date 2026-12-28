@@ -1,7 +1,7 @@
 import type { Backup } from '../lib/backup.ts'
 import type { toCsv } from '../lib/csv.ts'
 import { normalizeName } from '../lib/names.ts'
-import { MAX_AMOUNT, MAX_NOTE } from '../lib/validate.ts'
+import { MAX_AMOUNT, trimNote } from '../lib/validate.ts'
 import type { Exercise, Routine, Session, SetEntry, Unit, Workout } from '../types.ts'
 import { db } from './db.ts'
 import { nextMoment } from './moment.ts'
@@ -408,10 +408,36 @@ export async function addExercise(name: string): Promise<number> {
   })
 }
 
-/** A blank note removes it. One longer than its field takes is cut, as no backup could hold it. */
+/** The note that is stored of an exercise, empty for none, and at which moment it was. */
+export interface StoredNote {
+  note: string
+  at: number
+}
+
+/**
+ * Changes an exercise's note to what `edit` returns for the one that is stored, or leaves it if
+ * that is null. No other write can come in between. Returns what is stored then, or undefined if
+ * there is no such exercise.
+ */
+export function editExerciseNote(
+  id: number,
+  edit: (stored: string) => string | null,
+): Promise<StoredNote | undefined> {
+  return db.transaction('rw', db.exercises, async () => {
+    const exercise = await db.exercises.get(id)
+    if (!exercise) return undefined
+
+    const { note: stored = '', ...rest } = exercise
+    const edited = edit(stored)
+    const note = edited === null ? stored : trimNote(edited)
+    if (note !== stored) await db.exercises.put(note ? { ...rest, note } : rest)
+    return { note, at: nextMoment() }
+  })
+}
+
+/** A blank note removes it. */
 export async function setExerciseNote(id: number, note: string): Promise<void> {
-  // Dexie deletes a property that is set to undefined.
-  await db.exercises.update(id, { note: note.trim().slice(0, MAX_NOTE).trimEnd() || undefined })
+  await editExerciseNote(id, () => note)
 }
 
 /** Alphabetical, ignoring case. */
