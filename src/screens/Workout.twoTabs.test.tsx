@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppProviders } from '../components/AppProviders.tsx'
+import { db } from '../db/db.ts'
 import * as repo from '../db/repo.ts'
 import { toFieldText } from '../lib/units.ts'
 import { exerciseId, resetDatabase } from '../test/data.ts'
@@ -74,7 +75,12 @@ async function oneSet(numbers?: { weightKg: number; reps: number; done?: boolean
   return { id, setId, stored }
 }
 
-const settle = (ms = 40) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
+const settle = (ms = 40) =>
+  act(async () => {
+    // Its turn comes once the writes before it are done, however slow the machine.
+    await db.transaction('rw', db.sets, () => db.sets.count())
+    await new Promise((resolve) => setTimeout(resolve, ms))
+  })
 
 describe('the same set in two tabs', () => {
   it('shows a number of the other tab that this one stored on the way to its own', async () => {

@@ -31,6 +31,8 @@ const failure = () => Promise.reject(new TypeError('Failed to fetch dynamically 
 describe('a chart that fails to load', () => {
   it('loads on trying again', async () => {
     const real = await vi.importActual<typeof import('./loadProgressPlot.ts')>('./loadProgressPlot.ts')
+    // Ahead of time, as a slow machine can take longer than a test waits.
+    await real.loadProgressPlot()
     load.mockImplementationOnce(failure).mockImplementation(real.loadProgressPlot)
     await renderChart()
     expect(await screen.findByText("Couldn't load the chart.")).toBeInTheDocument()
@@ -40,7 +42,7 @@ describe('a chart that fails to load', () => {
     expect(await screen.findByRole('group', { name: 'Progress chart' })).toBeInTheDocument()
     expect(screen.queryByText("Couldn't load the chart.")).not.toBeInTheDocument()
     expect(reload).not.toHaveBeenCalled()
-  })
+  }, 60_000)
 
   // Safari remembers a failed import until the page is loaded again.
   it('reloads the page if trying again fails too', async () => {

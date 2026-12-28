@@ -610,6 +610,15 @@ describe('a number that turns out to be no good', () => {
 })
 
 describe('tapping a button after a number that was refused', () => {
+  // The clock moves only with wait(), so that a slow machine can't make two quick taps slow ones.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+    // It starts at 0, which React takes for an event without a time.
+    vi.advanceTimersByTime(1000)
+  })
+  const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+  const pause = () => wait(600)
+
   /** A set of 60 kg x 8, with `text` typed over one of its numbers. */
   async function refused(name = 'weight', text = '100.555', { done = false, count = 1 } = {}) {
     const id = await repo.startWorkout()
@@ -668,8 +677,6 @@ describe('tapping a button after a number that was refused', () => {
     await tap()
     await expectStored(id, { weightKg: 60, done: true })
   })
-
-  const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
 
   it.each([120, 250])('does nothing on a second tap on Confirm after %d ms', async (gap) => {
     const { id, user } = await refused()
@@ -961,13 +968,15 @@ describe('tapping a button after a number that was refused', () => {
   })
 
   it('finishes at once if the set with that number was deleted', async () => {
+    // The set that goes is animated, which takes a running clock.
+    vi.useRealTimers()
     const { user } = await refused('weight', '100.555', { done: true, count: 2 })
     const [first] = screen.getAllByRole('listitem')
     fireEvent.click(button('Delete set 1'))
     await readDialog()
     fireEvent.click(button('Delete set'))
     await waitFor(() => expect(first).not.toBeInTheDocument())
-    await pause()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)))
 
     await user.click(button('Finish workout'))
 

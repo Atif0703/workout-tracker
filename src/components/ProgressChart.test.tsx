@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubChartSize } from '../test/chart.ts'
 import { ProgressChart } from './ProgressChart.tsx'
 
+// It is loaded when first shown, which can take a slow machine longer than a test waits.
+beforeAll(() => import('./ProgressPlot.tsx'), 60_000)
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 11, 24))

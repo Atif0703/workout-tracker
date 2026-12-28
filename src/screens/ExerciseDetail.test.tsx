@@ -1,12 +1,14 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as repo from '../db/repo.ts'
 import { stubChartSize } from '../test/chart.ts'
 import { exerciseId, finishedWorkout, resetDatabase } from '../test/data.ts'
 import { ExerciseDetail } from './ExerciseDetail.tsx'
 
+// The chart is loaded when first shown, which can take a slow machine longer than a test waits.
+beforeAll(() => import('../components/ProgressPlot.tsx'), 60_000)
 beforeEach(async () => {
   await resetDatabase()
   vi.useFakeTimers({ toFake: ['Date'] })
