@@ -1166,7 +1166,9 @@ describe('emptying a field', () => {
 
     await act(() => repo.setUnit('lb'))
 
-    expect(await screen.findByRole('textbox', { name: 'Set 1 weight (lb)' })).toHaveValue('220.5')
+    // The unit may be seen before the number that is put back.
+    const inPounds = await screen.findByRole('textbox', { name: 'Set 1 weight (lb)' })
+    await waitFor(() => expect(inPounds).toHaveValue('220.5'))
     await expectStored(id, { weightKg: 100, reps: 5 })
   })
 
