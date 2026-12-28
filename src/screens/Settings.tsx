@@ -30,19 +30,29 @@ function csvFile(rows: Parameters<typeof toCsv>[0]) {
 const isEmpty = ({ workouts, exercises, routines }: Backup) =>
   workouts.length + exercises.length + routines.length === 0
 
-function describeRestored({
-  added,
-  skipped,
-  lowered,
-}: Awaited<ReturnType<typeof repo.restoreBackup>>) {
-  if (added + skipped === 0) return 'Restored. There were no workouts in the backup.'
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+
+/** Such as "1 workout, 2 routines and 1 note", or nothing if all are 0. */
+function listCounts(counts: [count: number, noun: string][]) {
+  const parts = counts.filter(([count]) => count > 0).map(([count, noun]) => counted(count, noun))
+  const last = parts.pop()
+  return parts.length > 0 ? `${parts.join(', ')} and ${last}` : last
+}
+
+function describeRestored(result: Awaited<ReturnType<typeof repo.restoreBackup>>) {
+  const { added, skipped, lowered, exercises, routines, notes } = result
+  const list = listCounts([
+    [added, 'workout'],
+    [exercises, 'exercise'],
+    [routines, 'routine'],
+    [notes, 'note'],
+  ])
+  if (!list) return 'There was nothing new in the backup.'
   const were = (count: number) => (count === 1 ? 'was' : 'were')
-  const parts = [
-    added === 0 ? 'No new workouts.' : `Added ${added} ${added === 1 ? 'workout' : 'workouts'}.`,
-  ]
-  if (skipped > 0) parts.push(`${skipped} ${were(skipped)} already here.`)
+  const parts = [`Added ${list}.`]
+  if (skipped > 0) parts.push(`${counted(skipped, 'workout')} ${were(skipped)} already here.`)
   if (lowered > 0) {
-    const sets = `${lowered} ${lowered === 1 ? 'set' : 'sets'}`
+    const sets = counted(lowered, 'set')
     parts.push(`${sets} ${were(lowered)} over ${MAX_AMOUNT} and ${were(lowered)} lowered to it.`)
   }
   return parts.join(' ')
@@ -164,8 +174,8 @@ export function Settings() {
           Workouts are stored only on this device, so save a backup or export them to keep a copy.
         </p>
         <p className="text-muted-foreground">
-          A backup can be restored on any phone. Restoring only adds what is missing. A workout in
-          progress isn't included.
+          A backup can be restored on any phone. It has only the confirmed sets of finished
+          workouts. Restoring only adds what is missing.
         </p>
         <Button
           type="button"

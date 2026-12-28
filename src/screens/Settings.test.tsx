@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as repo from '../db/repo.ts'
-import { parseBackup } from '../lib/backup.ts'
+import { backupFile, parseBackup } from '../lib/backup.ts'
 import { finishedWorkout, resetDatabase } from '../test/data.ts'
 import { Settings } from './Settings.tsx'
 import { Workout } from './Workout.tsx'
@@ -269,7 +269,9 @@ describe('backup', () => {
   it('says what restoring does, and leaves out', () => {
     renderSettings()
 
-    expect(screen.getByText(/restoring only adds/i)).toHaveTextContent(/in progress isn't included/i)
+    expect(screen.getByText(/restoring only adds/i)).toHaveTextContent(
+      'It has only the confirmed sets of finished workouts',
+    )
   })
 
   it('is restored, saying what was added, and again from the same file', async () => {
@@ -278,7 +280,7 @@ describe('backup', () => {
 
     await user.upload(restoreInput(), file)
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Added 1 workout. 2 were already here.',
+      'Added 1 workout. 2 workouts were already here.',
     )
     expect(await repo.listFinishedWorkouts()).toHaveLength(3)
 
@@ -287,26 +289,47 @@ describe('backup', () => {
     await user.upload(restoreInput(), file)
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(
-        'No new workouts. 3 were already here.',
+        'There was nothing new in the backup.',
       ),
     )
   })
 
+  it('says so when only a routine was added', async () => {
+    const { user } = renderSettings()
+    const saved = await repo.createBackup()
+    const exercises = [{ name: 'Squat', custom: false }]
+    const routines = [{ name: 'Push day', exercises: ['Squat'] }]
+
+    await user.upload(restoreInput(), backupFile({ ...saved, savedAt: 1, exercises, routines }))
+
+    expect((await screen.findByRole('status')).textContent).toBe('Added 1 routine.')
+  })
+
+  const NONE = { added: 0, skipped: 0, lowered: 0, exercises: 0, routines: 0, notes: 0 }
+
   it.each([
-    [{ added: 12, skipped: 0, lowered: 0 }, 'Added 12 workouts.'],
-    [{ added: 2, skipped: 1, lowered: 0 }, 'Added 2 workouts. 1 was already here.'],
-    [{ added: 0, skipped: 0, lowered: 0 }, 'Restored. There were no workouts in the backup.'],
+    [{ added: 12 }, 'Added 12 workouts.'],
+    [{ added: 2, skipped: 1 }, 'Added 2 workouts. 1 workout was already here.'],
+    [{ routines: 1 }, 'Added 1 routine.'],
+    [{ skipped: 3, routines: 2, notes: 1 }, 'Added 2 routines and 1 note. 3 workouts were already here.'],
     [
-      { added: 1, skipped: 0, lowered: 2 },
+      { added: 1, exercises: 1, routines: 1, notes: 2 },
+      'Added 1 workout, 1 exercise, 1 routine and 2 notes.',
+    ],
+    [{ exercises: 2 }, 'Added 2 exercises.'],
+    [{}, 'There was nothing new in the backup.'],
+    [{ skipped: 3 }, 'There was nothing new in the backup.'],
+    [
+      { added: 1, lowered: 2 },
       'Added 1 workout. 2 sets were over 9999 and were lowered to it.',
     ],
     [
       { added: 2, skipped: 3, lowered: 1 },
-      'Added 2 workouts. 3 were already here. 1 set was over 9999 and was lowered to it.',
+      'Added 2 workouts. 3 workouts were already here. 1 set was over 9999 and was lowered to it.',
     ],
   ])('words %j as "%s"', async (result, message) => {
     const file = await backupOf(0)
-    vi.spyOn(repo, 'restoreBackup').mockResolvedValue(result)
+    vi.spyOn(repo, 'restoreBackup').mockResolvedValue({ ...NONE, ...result })
     const { user } = renderSettings()
 
     await user.upload(restoreInput(), file)
@@ -316,7 +339,7 @@ describe('backup', () => {
 
   it('cannot be started twice, and gives the focus back', async () => {
     const file = await backupOf(0)
-    let finish!: (result: { added: number; skipped: number; lowered: number }) => void
+    let finish!: (result: Awaited<ReturnType<typeof repo.restoreBackup>>) => void
     const restore = vi
       .spyOn(repo, 'restoreBackup')
       .mockReturnValue(new Promise((resolve) => (finish = resolve)))
@@ -329,7 +352,7 @@ describe('backup', () => {
       expect(screen.getByRole('button', { name })).toBeDisabled()
     }
 
-    finish({ added: 1, skipped: 0, lowered: 0 })
+    finish({ ...NONE, added: 1 })
     await waitFor(() => expect(restoreInput()).toBeEnabled())
     expect(restoreInput()).toHaveFocus()
   })

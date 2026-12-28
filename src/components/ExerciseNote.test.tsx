@@ -3,10 +3,12 @@ import userEvent from '@testing-library/user-event'
 import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '../db/db.ts'
+import { nextMoment } from '../db/moment.ts'
 import * as repo from '../db/repo.ts'
 import { MAX_NOTE } from '../lib/validate.ts'
 import { ExerciseDetail } from '../screens/ExerciseDetail.tsx'
 import { exerciseId, resetDatabase } from '../test/data.ts'
+import { ExerciseNote } from './ExerciseNote.tsx'
 import { UnsavedNotes } from './UnsavedNotes.tsx'
 
 let squat: number
@@ -400,6 +402,40 @@ describe('leaving with a note that is not saved', () => {
     await user.click(screen.getByRole('link', { name: 'Leave' }))
     await screen.findByText('Today screen')
     expect(alert()).not.toBeInTheDocument()
+  })
+
+  it('is one message for several notes, and keeps clear what gets the focus', async () => {
+    breakSaving()
+    const { unmount } = renderExercise()
+    await userEvent.type(await field(), 'Seat 4')
+    await screen.findByRole('alert')
+    unmount()
+    const others = await Promise.all(['Deadlift', 'Plank'].map(exerciseId))
+    for (const id of others) {
+      const { unmount } = render(
+        <ExerciseNote exercise={(await repo.getExercise(id))!} readAt={nextMoment()} />,
+      )
+      fireEvent.change(await field(), { target: { value: 'Mine' } })
+      await screen.findByRole('alert')
+      unmount()
+    }
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(70)
+
+    const { unmount: leave } = render(
+      <MemoryRouter>
+        <UnsavedNotes />
+      </MemoryRouter>,
+    )
+
+    // Leaving tries to save the last one once more.
+    expect(
+      await screen.findByText("Your notes on Squat and 2 more exercises aren't saved."),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getAllByRole('link', { name: 'Open' })).toHaveLength(1)
+    expect(document.documentElement.style.getPropertyValue('--notice-padding')).toContain('70px')
+    leave()
+    expect(document.documentElement.style.getPropertyValue('--notice-padding')).toBe('')
   })
 
   it('says nothing if it is saved after all', async () => {

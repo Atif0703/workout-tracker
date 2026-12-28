@@ -258,8 +258,9 @@ function WorkoutScreen({ id }: { id: number }) {
   }
 
   function tapFinish(event: MouseEvent) {
-    if (refusalGuard.isFirstClick(event)) refusal.current?.show()
-    else void finish()
+    const found = refusalGuard.check(event)
+    if (found === 'refused') refusal.current?.show()
+    if (!found) void finish()
   }
 
   const date = dateLabels([workout.startedAt])[0]

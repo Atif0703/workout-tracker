@@ -373,6 +373,7 @@ describe('a number that turns out to be no good', () => {
 
     await user.click(button('Finish workout'))
     expect(await screen.findByText(/^Not saved/)).toBeInTheDocument()
+    await pause()
     await user.click(button('Finish workout'))
 
     await screen.findByText('Today screen')
@@ -396,6 +397,7 @@ describe('a number that turns out to be no good', () => {
     }
 
     fireEvent.click(button('Finish workout'))
+    await pause()
     fireEvent.click(button('Finish workout'))
 
     await screen.findByText('Today screen')
@@ -557,6 +559,7 @@ describe('a number that turns out to be no good', () => {
 
     expect(await screen.findByText(/^Couldn't save your last change/)).toBeInTheDocument()
     await user.click(button('Finish workout'))
+    await pause()
     await user.click(button('Finish workout'))
     await screen.findByText('Today screen')
     expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5 }])
@@ -572,6 +575,7 @@ describe('a number that turns out to be no good', () => {
 
     await act(async () => fail(new Error('disk full')))
     fireEvent.click(button('Finish workout'))
+    await pause()
     fireEvent.click(button('Finish workout'))
 
     await screen.findByText('Today screen')
@@ -629,7 +633,7 @@ describe('tapping a button after a number that was refused', () => {
     ['weight', '100.555', '60 kg'],
     ['weight', '12345', '60 kg'],
     ['reps', '8.5', '8 reps'],
-  ])('%s %s: the first tap on Confirm only says so, the second confirms', async (...row) => {
+  ])('%s %s: the first tap on Confirm only says so, a later one confirms', async (...row) => {
     const [name, text, kept] = row
     const { id, user, field } = await refused(name, text)
 
@@ -641,9 +645,13 @@ describe('tapping a button after a number that was refused', () => {
     message(`Not saved. The set still has ${kept}.`)
     expect(screen.queryByRole('timer')).not.toBeInTheDocument()
 
-    // At once: well within the time of a double tap.
+    await pause()
     await user.click(button('Confirm set 1'))
     await expectStored(id, { weightKg: 60, reps: 8, done: true })
+    await findButton('Undo set 1')
+    message(`Not saved. The set still has ${kept}.`)
+
+    await user.type(field, '9')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -656,29 +664,142 @@ describe('tapping a button after a number that was refused', () => {
     await expectStored(id, { weightKg: 60, done: false })
     message()
 
+    await pause()
     await tap()
     await expectStored(id, { weightKg: 60, done: true })
   })
 
-  it('confirms once only when tapped three times quickly', async () => {
-    const { id } = await refused()
-    const tap = (time: number) => {
-      fireEvent.pointerDown(button('Confirm set 1'))
-      act(() => weight().blur())
-      tapAt(button('Confirm set 1'), { time })
-    }
-    tap(1000)
-    await settle()
-    message()
+  const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
 
-    tap(1150)
-    await findButton('Undo set 1')
-    fireEvent.pointerDown(button('Undo set 1'))
-    tapAt(button('Undo set 1'), { time: 1300 })
+  it.each([120, 250])('does nothing on a second tap on Confirm after %d ms', async (gap) => {
+    const { id, user } = await refused()
+    await user.click(button('Confirm set 1'))
+    await wait(gap)
+
+    await user.click(button('Confirm set 1'))
     await settle()
+
+    await expectStored(id, { weightKg: 60, reps: 8, done: false })
+    message()
+    await pause()
+    await user.click(button('Confirm set 1'))
+    await expectStored(id, { weightKg: 60, reps: 8, done: true })
+  })
+
+  it.each([120, 250])('does nothing on a second tap on Finish after %d ms', async (gap) => {
+    const { id, user } = await refused('weight', '100.555', { done: true })
+    await user.click(button('Finish workout'))
+    await wait(gap)
+
+    await user.click(button('Finish workout'))
+    await settle()
+
+    expect(today()).not.toBeInTheDocument()
+    expect((await repo.getWorkout(id))!.finishedAt).toBeNull()
+    message()
+    await pause()
+    await user.click(button('Finish workout'))
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 60, reps: 8, done: true }])
+  })
+
+  it('does nothing on Finish right after a tap on Confirm said so', async () => {
+    const { user } = await refused()
+    await user.click(button('Confirm set 1'))
+
+    await user.click(button('Finish workout'))
+    await settle()
+
+    expect(question()).not.toBeInTheDocument()
+    expect(today()).not.toBeInTheDocument()
+  })
+
+  it.each(['Confirm set 1', 'Finish workout'])(
+    'waits no longer for a rapid series of taps on %s',
+    async (name) => {
+      const { id, user } = await refused('weight', '100.555', { done: name === 'Finish workout' })
+      const start = performance.now()
+      const acted = async () =>
+        name === 'Finish workout' ? today() !== null : (await storedSets(id))[0].done
+
+      while (!(await acted()) && performance.now() - start < 3000) {
+        await user.click(button(name))
+        await wait(100)
+      }
+
+      const passed = performance.now() - start
+      expect(passed).toBeGreaterThan(500)
+      expect(passed).toBeLessThan(1500)
+    },
+  )
+
+  it('takes a key held down on Confirm as one press', async () => {
+    const { id } = await refused()
+    const press = (repeat: boolean) => {
+      // As browsers do: the click comes with the key, unless that was prevented.
+      const confirm = screen.getByRole('button', { name: /^(Confirm|Undo) set 1$/ })
+      act(() => confirm.focus())
+      if (fireEvent.keyDown(confirm, { key: 'Enter', repeat })) fireEvent.click(confirm)
+    }
+    fireEvent.click(button('Confirm set 1'))
+    message()
+    const save = vi.spyOn(repo, 'updateSet')
+
+    press(false)
+    for (let count = 0; count < 8; count++) {
+      await wait(100)
+      press(true)
+    }
+    expect(save).not.toHaveBeenCalled()
+
+    press(false)
+    await wait(100)
+    press(true)
+    await settle()
+    expect(save).toHaveBeenCalledOnce()
+    await expectStored(id, { weightKg: 60, done: true })
+  })
+
+  it('is not held up by a press that was dragged off the button', async () => {
+    const { id } = await refused()
+    fireEvent.pointerDown(button('Confirm set 1'))
+    act(() => weight().blur())
+    fireEvent.pointerUp(document.body)
+    await pause()
+
+    fireEvent.click(button('Confirm set 1'))
 
     await expectStored(id, { weightKg: 60, done: true })
   })
+
+  it('finishes though a number from before the limit cannot be put back at first', async () => {
+    const { id, setId, user, field } = await tooMuch()
+    vi.spyOn(repo, 'putBackSet').mockRejectedValueOnce(new Error('disk full'))
+    await user.type(field, '12x')
+    await screen.findByText(/^Couldn't save your last change/)
+    await user.click(button('Finish workout'))
+    expect(field).toHaveValue('12000')
+    expect(field).toHaveAttribute('aria-invalid', 'false')
+
+    // Coming back to it is no edit either.
+    await user.click(field)
+    await pause()
+    await user.click(button('Finish workout'))
+
+    expect(await screen.findByText('Today screen')).toBeInTheDocument()
+    expect(await storedSets(id)).toMatchObject([{ id: setId, weightKg: 12000, done: true }])
+  })
+
+  /** A confirmed set of 12000 kg, from before there was a limit. */
+  async function tooMuch() {
+    const id = await repo.startWorkout()
+    const setId = await repo.addSet(id, await exerciseId('Squat'))
+    await repo.updateSet(setId, { weightKg: 12000, reps: 8, done: true })
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await findReps()
+    return { id, setId, user, field: weight() }
+  }
 
   it('leaves the field itself where a button does not take the focus', async () => {
     const { id, field } = await refused()
@@ -707,6 +828,10 @@ describe('tapping a button after a number that was refused', () => {
       await expectStored(id, { done: false })
       message()
 
+      click()
+      await settle()
+      await expectStored(id, { done: false })
+      await pause()
       click()
       await expectStored(id, { weightKg: 60, done: true })
     },
@@ -762,6 +887,11 @@ describe('tapping a button after a number that was refused', () => {
 
     await expectStored(id, { weightKg: 60, done: false })
     message()
+
+    // The second tap of a double tap does not confirm the old number again.
+    await user.click(await findButton('Confirm set 1'))
+    await settle()
+    await expectStored(id, { weightKg: 60, done: false })
   })
 
   it('confirms at once after a field that was only emptied', async () => {
@@ -774,7 +904,7 @@ describe('tapping a button after a number that was refused', () => {
     await expectStored(id, { weightKg: 60, done: true })
   })
 
-  it('finishes only with the second tap, and brings the set into view', async () => {
+  it('finishes only with a later tap, and brings the set into view', async () => {
     const { id, user, field } = await refused('weight', '100.555', { done: true })
     const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
 
@@ -786,6 +916,7 @@ describe('tapping a button after a number that was refused', () => {
     message()
     expect(scrolled.mock.contexts).toEqual([field])
 
+    await pause()
     await user.click(button('Finish workout'))
     await screen.findByText('Today screen')
     expect(await storedSets(id)).toMatchObject([{ weightKg: 60, reps: 8, done: true }])
@@ -809,11 +940,12 @@ describe('tapping a button after a number that was refused', () => {
     expect(today()).not.toBeInTheDocument()
     message()
 
+    await pause()
     fireEvent.click(button('Finish workout'))
     expect(await screen.findByText('Today screen')).toBeInTheDocument()
   })
 
-  it('finishes with the second tap even if the number cannot be put back at first', async () => {
+  it('finishes with a later tap even if the number cannot be put back at first', async () => {
     const { id, user } = await refused('weight', '12', { done: true })
     vi.spyOn(repo, 'putBackSet').mockRejectedValueOnce(new Error('disk full'))
     await user.keyboard('x')
@@ -821,6 +953,7 @@ describe('tapping a button after a number that was refused', () => {
 
     await user.click(button('Finish workout'))
     expect(today()).not.toBeInTheDocument()
+    await pause()
     await user.click(button('Finish workout'))
 
     await screen.findByText('Today screen')

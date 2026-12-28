@@ -78,6 +78,8 @@
     scroll-padding-bottom: calc(
       var(--nav-height) + var(--dock-height) + env(safe-area-inset-bottom)
     );
+    /* And of the notice of unsaved notes, which sets it while it shows. */
+    scroll-padding-top: var(--notice-padding, auto);
   }
 
   button,

@@ -491,12 +491,12 @@ const idsByName = (records: { id: number; name: string }[]) =>
 
 /**
  * Adds the routines whose name is free. Must run inside a transaction on db.routines.
- * `exerciseIds` has every exercise that they name.
+ * `exerciseIds` has every exercise that they name. Returns how many were added.
  */
 async function addRoutines(
   routines: Backup['routines'],
   exerciseIds: Map<string, number>,
-): Promise<void> {
+): Promise<number> {
   const taken = new Set((await db.routines.toArray()).map(({ name }) => normalizeName(name)))
   const missing = routines.filter(({ name }) => {
     if (taken.has(normalizeName(name))) return false
@@ -511,6 +511,7 @@ async function addRoutines(
       ),
     ),
   )
+  return missing.length
 }
 
 function requireId(ids: Map<string, number>, name: string): number {
@@ -622,15 +623,22 @@ export function createBackup(): Promise<Backup> {
  * Adds what is in the backup and not here yet, all of it or nothing. What is here stays as
  * it is: a workout counts as here if one started at the same time, even one in progress.
  * Weights and reps above the maximum, stored before there was one, are lowered to it. Returns
- * the number of workouts added and skipped, and of sets lowered among those added.
+ * the number of workouts added and skipped, of sets lowered among those added, and of exercises,
+ * routines and notes added.
  */
-export function restoreBackup(
-  backup: Backup,
-): Promise<{ added: number; skipped: number; lowered: number }> {
+export function restoreBackup(backup: Backup): Promise<{
+  added: number
+  skipped: number
+  lowered: number
+  exercises: number
+  routines: number
+  notes: number
+}> {
   return db.transaction('rw', db.tables, async () => {
     const exercises = await db.exercises.toArray()
     const exerciseIds = idsByName(exercises)
     const noted = new Set(exercises.filter(({ note }) => note).map(({ id }) => id))
+    let notes = 0
     for (const { name, custom, note } of backup.exercises) {
       const id =
         exerciseIds.get(normalizeName(name)) ?? (await db.exercises.add({ name, custom }))
@@ -638,9 +646,10 @@ export function restoreBackup(
       if (!note || noted.has(id)) continue
       await setExerciseNote(id, note)
       noted.add(id)
+      notes++
     }
 
-    await addRoutines(backup.routines, exerciseIds)
+    const routines = await addRoutines(backup.routines, exerciseIds)
 
     const starts = new Set((await db.workouts.toArray()).map(({ startedAt }) => startedAt))
     if (starts.size === 0) await setUnit(backup.unit)
@@ -671,6 +680,9 @@ export function restoreBackup(
       lowered: missing
         .flatMap(({ sets }) => sets)
         .filter(({ weightKg, reps }) => Math.max(weightKg, reps) > MAX_AMOUNT).length,
+      exercises: (await db.exercises.count()) - exercises.length,
+      routines,
+      notes,
     }
   })
 }

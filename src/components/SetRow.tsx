@@ -41,16 +41,16 @@ export function SetRow({
   const [repeatsConfirm] = useState(createDoubleTapGuard)
   const messageId = useId()
 
-  async function toggle(keepsMessage: boolean) {
-    if ((await toggleDone(keepsMessage)) && !set.done) onConfirm()
+  async function toggle() {
+    if ((await toggleDone()) && !set.done) onConfirm()
   }
 
   function tapDone(event: MouseEvent) {
-    const isFirst = refusalGuard.isFirstClick(event)
+    const found = refusalGuard.check(event)
     // Confirming would be of a number that the user did not type. Undoing does no harm.
-    if (isFirst && !set.done) return
+    if (found === 'just told' || (found === 'refused' && !set.done)) return
     // The second tap of a double tap would undo the first.
-    if (!repeatsConfirm(event.nativeEvent)) void toggle(isFirst)
+    if (!repeatsConfirm(event.nativeEvent)) void toggle()
   }
 
   // It can still be tapped then, to be told that the number was not saved.

@@ -35,7 +35,8 @@ nothing is backed up or shared between devices by itself. Removing the app or cl
 browser's data deletes your workouts.
 
 To keep a copy, open **Settings** and tap **Save a backup**. The file holds your finished
-workouts, routines, exercise notes and unit. A workout in progress is not included.
+workouts, routines, custom exercises, exercise notes and unit. Of a workout it has only the sets
+you confirmed, and a workout in progress is not included.
 
 To bring it back, or to move to another phone, copy the file there, open **Settings** in the
 app and tap **Restore a backup**. Restoring only adds what is missing: nothing is deleted or

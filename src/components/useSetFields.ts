@@ -29,7 +29,7 @@ interface Field {
   /** The newest write, until it has worked. */
   write: Write | null
   /** What to show instead of the stored number until then, if there is no text. */
-  expected: string | null
+  expected: { text: string; value: number | null } | null
   /** Whether it was left with a text that could not be stored. */
   wasRefused: boolean
 }
@@ -53,6 +53,8 @@ const newState = (stored: StoredSet) => ({
   fields: { weightKg: newField(), reps: newField() },
   /** When a field with a refused text was left, until a button has told of it. */
   refusalLeftAt: null as number | null,
+  /** When a button told of it. */
+  refusalToldAt: null as number | null,
 })
 type State = ReturnType<typeof newState>
 
@@ -63,13 +65,15 @@ function storedText({ stored }: State, name: SetNumber, unit: Unit) {
 
 function shownText(state: State, name: SetNumber, unit: Unit) {
   const { text, write, expected } = state.fields[name]
-  return text ?? (write ? expected : null) ?? storedText(state, name, unit)
+  return text ?? (write ? expected?.text : null) ?? storedText(state, name, unit)
 }
 
 /** The number that a text of this field stands for, or null if it can't be stored. */
 function toNumber(state: State, name: SetNumber, text: string, unit: Unit) {
   // The weight may be shown rounded, and be from before there was a maximum.
   if (text !== '' && text === storedText(state, name, unit)) return state.stored[name]
+  const { write, expected } = state.fields[name]
+  if (write && expected && text === expected.text) return expected.value
   // A field is checked on its own by pairing it with a value that always passes.
   if (name === 'reps') return parseSet('0', text)?.reps ?? null
   const parsed = parseSet(text, '1')
@@ -79,8 +83,9 @@ function toNumber(state: State, name: SetNumber, text: string, unit: Unit) {
 function describe(state: State, name: SetNumber, unit: Unit) {
   const text = shownText(state, name, unit)
   const isValid = toNumber(state, name, text, unit) !== null
-  const isRefused = !isValid && text.trim() !== ''
-  const { wasRefused, write } = state.fields[name]
+  const { text: typed, wasRefused, write } = state.fields[name]
+  // Not one that is only shown, which nobody could correct by leaving the field.
+  const isRefused = typed !== null && !isValid && text.trim() !== ''
   let message: string | null = null
   if (isRefused) {
     message = whyRefused(name === 'reps' ? 'reps' : 'weight', text)
@@ -237,6 +242,7 @@ export function useSetFields(
     field.expected = null
     for (const each of NUMBERS) state.fields[each].wasRefused = false
     state.refusalLeftAt = null
+    state.refusalToldAt = null
     if (field.value === null) putBack(name)
     else void save()
     if (holdsRefused(name)) onRefuse(refusal)
@@ -258,7 +264,8 @@ export function useSetFields(
   const refusal: Refusal = {
     isHeld: () => NUMBERS.some((name) => inputOf(name) && holdsRefused(name)),
     leftAt: () => ref.current.refusalLeftAt,
-    tell() {
+    toldAt: () => ref.current.refusalToldAt,
+    tell(now) {
       for (const name of NUMBERS) {
         if (!holdsRefused(name)) continue
         // On an iPhone a button does not take the focus.
@@ -266,6 +273,7 @@ export function useSetFields(
         if (holdsRefused(name)) leave(name)
       }
       ref.current.refusalLeftAt = null
+      ref.current.refusalToldAt = now
     },
     show() {
       const name = NUMBERS.find((name) => ref.current.fields[name].wasRefused)
@@ -279,22 +287,21 @@ export function useSetFields(
     if (field.value === null) {
       field.wasRefused ||= holdsRefused(name)
       const before = state.edit[name]?.to
-      field.expected =
-        before === undefined
-          ? storedText(state, name, unit)
-          : state.edit.reps?.to === 0
-            ? ''
-            : name === 'weightKg'
-              ? toFieldText(before, unit)
-              : String(before)
+      if (before === undefined) {
+        const text = storedText(state, name, unit)
+        field.expected = { text, value: text === '' ? null : state.stored[name] }
+      } else if (state.edit.reps?.to === 0) {
+        field.expected = { text: '', value: null }
+      } else {
+        const text = name === 'weightKg' ? toFieldText(before, unit) : String(before)
+        field.expected = { text, value: before }
+      }
       field.text = null
     }
     update(NUMBERS.some((other) => next !== null && next === inputOf(other)))
   }
 
-  /** `keepsMessage` if the user can't have seen yet that a number was not saved. */
-  function toggleDone(keepsMessage: boolean) {
-    for (const name of NUMBERS) ref.current.fields[name].wasRefused &&= keepsMessage
+  function toggleDone() {
     const saving = save(!set.done)
     // The button may not take the focus, and typing go on in the same field.
     beginEdit()

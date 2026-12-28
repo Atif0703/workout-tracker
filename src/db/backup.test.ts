@@ -34,6 +34,8 @@ async function useOtherIds(names: string[]) {
   await db.exercises.bulkAdd(names.map((name) => ({ name, custom: false })))
 }
 
+const NOTHING_ADDED = { added: 0, skipped: 0, lowered: 0, exercises: 0, routines: 0, notes: 0 }
+
 const viaFile = (backup: Backup) => parseBackup(JSON.stringify(backup))
 
 /** Two workouts with sets of alternating exercises, notes, a routine and lb. */
@@ -107,7 +109,11 @@ describe('createBackup', () => {
       { exercise: 'Squat', weightKg: 1_000_000, reps: 50_000 },
     ])
     await resetDatabase()
-    expect(await repo.restoreBackup(viaFile(backup))).toEqual({ added: 1, skipped: 0, lowered: 1 })
+    expect(await repo.restoreBackup(viaFile(backup))).toEqual({
+      ...NOTHING_ADDED,
+      added: 1,
+      lowered: 1,
+    })
     expect((await repo.createBackup()).workouts[0].sets).toEqual([
       { exercise: 'Squat', weightKg: 9999, reps: 9999 },
     ])
@@ -133,8 +139,13 @@ describe('restoreBackup', () => {
     const backup = viaFile(await repo.createBackup())
     await db.workouts.where('startedAt').equals(3000).delete()
 
-    expect(await repo.restoreBackup(backup)).toEqual({ added: 1, skipped: 1, lowered: 2 })
-    expect(await repo.restoreBackup(backup)).toEqual({ added: 0, skipped: 2, lowered: 0 })
+    expect(await repo.restoreBackup(backup)).toEqual({
+      ...NOTHING_ADDED,
+      added: 1,
+      skipped: 1,
+      lowered: 2,
+    })
+    expect(await repo.restoreBackup(backup)).toEqual({ ...NOTHING_ADDED, skipped: 2 })
   })
 
   it('adds many routines without reading them all again for each', async () => {
@@ -171,7 +182,13 @@ describe('restoreBackup', () => {
   it('brings everything back into a new database, in the same order', async () => {
     const backup = await saved()
 
-    expect(await repo.restoreBackup(backup)).toEqual({ added: 2, skipped: 0, lowered: 0 })
+    expect(await repo.restoreBackup(backup)).toEqual({
+      ...NOTHING_ADDED,
+      added: 2,
+      exercises: 2,
+      routines: 1,
+      notes: 1,
+    })
 
     expect(await repo.createBackup()).toMatchObject(EXPECTED)
     const [, first] = await repo.listFinishedWorkouts()
@@ -210,7 +227,7 @@ describe('restoreBackup', () => {
     await repo.restoreBackup(backup)
     const before = await everything()
 
-    expect(await repo.restoreBackup(backup)).toEqual({ added: 0, skipped: 2, lowered: 0 })
+    expect(await repo.restoreBackup(backup)).toEqual({ ...NOTHING_ADDED, skipped: 2 })
 
     expect(await everything()).toEqual(before)
   })
@@ -226,7 +243,12 @@ describe('restoreBackup', () => {
       await db.routines.toArray(),
     ]
 
-    expect(await repo.restoreBackup(backup)).toEqual({ added: 1, skipped: 1, lowered: 0 })
+    expect(await repo.restoreBackup(backup)).toEqual({
+      ...NOTHING_ADDED,
+      added: 1,
+      skipped: 1,
+      exercises: 2,
+    })
 
     expect(await db.workouts.toArray()).toEqual([
       ...workouts,
@@ -244,7 +266,14 @@ describe('restoreBackup', () => {
     const active = await addWorkout(1000, null, [['Dip', 5, 5, false]])
     const sets = await repo.getWorkoutSets(active)
 
-    expect(await repo.restoreBackup(backup)).toEqual({ added: 1, skipped: 1, lowered: 0 })
+    expect(await repo.restoreBackup(backup)).toEqual({
+      added: 1,
+      skipped: 1,
+      lowered: 0,
+      exercises: 2,
+      routines: 1,
+      notes: 1,
+    })
 
     expect(await repo.getActiveWorkout()).toEqual({ id: active, startedAt: 1000, finishedAt: null })
     expect(await repo.getWorkoutSets(active)).toEqual(sets)
@@ -272,7 +301,14 @@ describe('restoreBackup', () => {
       workouts: [workout, workout],
     })
 
-    expect(result).toEqual({ added: 1, skipped: 1, lowered: 0 })
+    expect(result).toEqual({
+      ...NOTHING_ADDED,
+      added: 1,
+      skipped: 1,
+      exercises: 1,
+      routines: 1,
+      notes: 1,
+    })
     const id = await exerciseId('Sled Push')
     expect(await db.exercises.where('id').above(33).toArray()).toEqual([
       { id, name: 'Sled Push', custom: true, note: 'Low' },
