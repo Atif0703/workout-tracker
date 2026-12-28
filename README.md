@@ -27,11 +27,18 @@ Offline use and installing only work in a production build, not with `npm run de
 ## Your data
 
 Everything is stored in the browser on your device. There is no account and no server, so
-nothing is backed up or shared between devices. Removing the app or clearing the browser's
-data deletes your workouts.
+nothing is backed up or shared between devices by itself. Removing the app or clearing the
+browser's data deletes your workouts.
 
-To keep a copy, open **Settings** and tap **Export CSV**. The file opens in any spreadsheet.
-The app cannot read it back in.
+To keep a copy, open **Settings** and tap **Save a backup**. The file holds your finished
+workouts, routines, exercise notes and unit. A workout in progress is not included.
+
+To bring it back, or to move to another phone, copy the file there, open **Settings** in the
+app and tap **Restore a backup**. Restoring only adds what is missing: nothing is deleted or
+overwritten, and restoring the same file again changes nothing.
+
+**Export CSV** makes a file of your sets for any spreadsheet. The app cannot read that one
+back in.
 
 ## Put it on your phone
 

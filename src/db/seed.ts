@@ -40,3 +40,25 @@ export const BUILT_IN_EXERCISES = [
   'Hanging Leg Raise',
   'Cable Crunch',
 ]
+
+/** Routines to begin with, each of built-in exercises. */
+export const EXAMPLE_ROUTINES = [
+  {
+    name: 'Push day',
+    exercises: [
+      'Bench Press',
+      'Overhead Press',
+      'Incline Bench Press',
+      'Lateral Raise',
+      'Triceps Pushdown',
+    ],
+  },
+  {
+    name: 'Pull day',
+    exercises: ['Deadlift', 'Pull-up', 'Barbell Row', 'Face Pull', 'Barbell Curl'],
+  },
+  {
+    name: 'Leg day',
+    exercises: ['Squat', 'Romanian Deadlift', 'Leg Press', 'Leg Curl', 'Calf Raise'],
+  },
+]

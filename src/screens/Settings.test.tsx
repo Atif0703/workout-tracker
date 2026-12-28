@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as repo from '../db/repo.ts'
+import { parseBackup } from '../lib/backup.ts'
 import { finishedWorkout, resetDatabase } from '../test/data.ts'
 import { Settings } from './Settings.tsx'
 import { Workout } from './Workout.tsx'
@@ -184,5 +185,151 @@ describe('export', () => {
 
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     expect(names).toHaveLength(1)
+  })
+})
+
+describe('backup', () => {
+  const saveButton = async () => {
+    const button = await screen.findByRole('button', { name: 'Save a backup' })
+    await waitFor(() => expect(button).toBeEnabled())
+    return button
+  }
+  const restoreInput = () => screen.getByLabelText('Restore a backup')
+
+  /** A file with one workout more than the database, which then has `kept` workouts. */
+  async function backupOf(kept: number) {
+    for (let i = 0; i <= kept; i++) {
+      vi.setSystemTime(new Date(2026, 11, 20 + i))
+      await finishedWorkout([['Squat', 100, 5]])
+    }
+    const text = JSON.stringify(await repo.createBackup())
+    await repo.deleteWorkout((await repo.listFinishedWorkouts())[0].id)
+    return new File([text], 'backup.json', { type: 'application/json' })
+  }
+
+  it('is saved as a file that can be read back', async () => {
+    await finishedWorkout([['Squat', 100, 5]])
+    const { user } = renderSettings()
+
+    await user.click(await saveButton())
+
+    expect(names).toEqual(['workout-tracker-backup-2026-12-24.json'])
+    const backup = parseBackup(new TextDecoder().decode(await bytes(blobs[0])))
+    expect(backup).toEqual({ ...(await repo.createBackup()), savedAt: Date.now() })
+    expect(backup.workouts).toHaveLength(1)
+  })
+
+  it('says there is nothing to save instead of making an empty file', async () => {
+    await repo.startWorkout()
+    const { user } = renderSettings()
+
+    await user.click(await saveButton())
+
+    expect(screen.getByRole('status')).toHaveTextContent('Nothing to back up yet')
+    expect(blobs).toEqual([])
+  })
+
+  it('says so when the data cannot be read, and reads it again for the next tap', async () => {
+    await finishedWorkout([['Squat', 100, 5]])
+    vi.spyOn(repo, 'createBackup').mockRejectedValueOnce(new Error('broken'))
+    const { user } = renderSettings()
+
+    await user.click(await saveButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save a backup")
+
+    await waitFor(async () => {
+      await user.click(await saveButton())
+      expect(names).toHaveLength(1)
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('says what restoring does, and leaves out', () => {
+    renderSettings()
+
+    expect(screen.getByText(/restoring only adds/i)).toHaveTextContent(/in progress isn't included/i)
+  })
+
+  it('is restored, saying what was added, and again from the same file', async () => {
+    const file = await backupOf(2)
+    const { user } = renderSettings()
+
+    await user.upload(restoreInput(), file)
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Added 1 workout. 2 were already here.',
+    )
+    expect(await repo.listFinishedWorkouts()).toHaveLength(3)
+
+    await waitFor(() => expect(restoreInput()).toBeEnabled())
+    expect(restoreInput()).toHaveValue('')
+    await user.upload(restoreInput(), file)
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'No new workouts. 3 were already here.',
+      ),
+    )
+  })
+
+  it.each([
+    [{ added: 12, skipped: 0 }, 'Added 12 workouts.'],
+    [{ added: 2, skipped: 1 }, 'Added 2 workouts. 1 was already here.'],
+    [{ added: 0, skipped: 0 }, 'Restored. There were no workouts in the backup.'],
+  ])('words %j as "%s"', async (result, message) => {
+    const file = await backupOf(0)
+    vi.spyOn(repo, 'restoreBackup').mockResolvedValue(result)
+    const { user } = renderSettings()
+
+    await user.upload(restoreInput(), file)
+
+    expect((await screen.findByRole('status')).textContent).toBe(message)
+  })
+
+  it('cannot be started twice, and gives the focus back', async () => {
+    const file = await backupOf(0)
+    let finish!: (result: { added: number; skipped: number }) => void
+    const restore = vi
+      .spyOn(repo, 'restoreBackup')
+      .mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const { user } = renderSettings()
+
+    await user.upload(restoreInput(), file)
+    await waitFor(() => expect(restore).toHaveBeenCalledOnce())
+    expect(restoreInput()).toBeDisabled()
+    for (const name of ['Save a backup', 'Export CSV']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled()
+    }
+
+    finish({ added: 1, skipped: 0 })
+    await waitFor(() => expect(restoreInput()).toBeEnabled())
+    expect(restoreInput()).toHaveFocus()
+  })
+
+  it('is refused with the reason when the file is no good, changing nothing', async () => {
+    const { user } = renderSettings()
+
+    await user.upload(restoreInput(), new File(['<b>hello</b>'], 'notes.txt'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "This isn't a Workout Tracker backup file.",
+    )
+    expect(await repo.listFinishedWorkouts()).toEqual([])
+    await waitFor(() => expect(restoreInput()).toBeEnabled())
+    expect(restoreInput()).toHaveValue('')
+  })
+
+  it('says nothing was changed when restoring fails, and clears that on success', async () => {
+    const file = await backupOf(0)
+    vi.spyOn(repo, 'restoreBackup').mockRejectedValueOnce(new Error('full'))
+    const { user } = renderSettings()
+
+    await user.upload(restoreInput(), file)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't restore the backup. Nothing was changed. Please try again.",
+    )
+
+    await waitFor(() => expect(restoreInput()).toBeEnabled())
+    await user.upload(restoreInput(), file)
+    expect(await screen.findByRole('status')).toHaveTextContent('Added 1 workout.')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

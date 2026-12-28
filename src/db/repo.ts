@@ -1,6 +1,9 @@
+import type { Backup } from '../lib/backup.ts'
 import type { toCsv } from '../lib/csv.ts'
-import type { Exercise, Session, SetEntry, Unit, Workout } from '../types.ts'
+import { normalizeName } from '../lib/names.ts'
+import type { Exercise, Routine, Session, SetEntry, Unit, Workout } from '../types.ts'
 import { db } from './db.ts'
+import { EXAMPLE_ROUTINES } from './seed.ts'
 
 /** The database could not be read, or not even opened. */
 export class ReadError extends Error {
@@ -20,6 +23,15 @@ export async function openDatabase(): Promise<void> {
   }
 }
 
+/**
+ * Calls the listener if opening the database has to wait for a page with an older version of
+ * the app to close. It goes on by itself after that. Returns a function to stop listening.
+ */
+export function onOpenBlocked(listener: () => void): () => void {
+  db.on('blocked', listener)
+  return () => db.on('blocked').unsubscribe(listener)
+}
+
 // IndexedDB can't index null, so unfinished workouts are found by filtering.
 const isFinished = (workout: Workout) => workout.finishedAt !== null
 
@@ -36,12 +48,21 @@ export function listFinishedWorkouts(): Promise<Workout[]> {
   return db.workouts.orderBy('startedAt').reverse().filter(isFinished).toArray()
 }
 
-/** Returns the active workout's id if there is one. */
-export function startWorkout(): Promise<number> {
-  return db.transaction('rw', db.workouts, async () => {
+/**
+ * Returns the active workout's id if there is one. Otherwise starts a workout, with the
+ * routine's exercises if one is given and still exists.
+ */
+export function startWorkout(routineId?: number): Promise<number> {
+  return db.transaction('rw', db.workouts, db.sets, db.routines, db.exercises, async () => {
     const active = await getActiveWorkout()
     if (active) return active.id
-    return db.workouts.add({ startedAt: Date.now(), finishedAt: null })
+
+    const id = await db.workouts.add({ startedAt: Date.now(), finishedAt: null })
+    const routine = routineId === undefined ? undefined : await getRoutine(routineId)
+    for (const exerciseId of routine?.exerciseIds ?? []) {
+      if (await getExercise(exerciseId)) await addExerciseToWorkout(id, exerciseId)
+    }
+    return id
   })
 }
 
@@ -190,10 +211,12 @@ export async function getSessions(exerciseId: number, limit?: number): Promise<S
     .slice(0, limit)
 }
 
+const byName = (a: { name: string }, b: { name: string }) =>
+  a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+
 /** Alphabetical, ignoring case. */
 export async function listExercises(): Promise<Exercise[]> {
-  const exercises = await db.exercises.toArray()
-  return exercises.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  return (await db.exercises.toArray()).sort(byName)
 }
 
 export function getExercise(id: number): Promise<Exercise | undefined> {
@@ -215,6 +238,84 @@ export async function addExercise(name: string): Promise<number> {
       throw new ExerciseNameError('That exercise already exists')
     }
     return db.exercises.add({ name: trimmed, custom: true })
+  })
+}
+
+/** A blank note removes it. */
+export async function setExerciseNote(id: number, note: string): Promise<void> {
+  // Dexie deletes a property that is set to undefined.
+  await db.exercises.update(id, { note: note.trim() || undefined })
+}
+
+/** Alphabetical, ignoring case. */
+export async function listRoutines(): Promise<Routine[]> {
+  return (await db.routines.toArray()).sort(byName)
+}
+
+export function getRoutine(id: number): Promise<Routine | undefined> {
+  return db.routines.get(id)
+}
+
+/** A refused routine name. The message is meant to be shown to the user. */
+export class RoutineNameError extends Error {}
+
+/**
+ * Adds a routine, or replaces the one with the id. Exercises keep their order, each once.
+ * Throws RoutineNameError for a blank or taken name.
+ */
+export async function saveRoutine({
+  id,
+  name,
+  exerciseIds,
+}: Omit<Routine, 'id'> & { id?: number }): Promise<number> {
+  const trimmed = name.trim()
+  if (!trimmed) throw new RoutineNameError('Enter a name')
+
+  return db.transaction('rw', db.routines, async () => {
+    const taken = normalizeName(trimmed)
+    const routines = await db.routines.toArray()
+    if (routines.some((other) => other.id !== id && normalizeName(other.name) === taken)) {
+      throw new RoutineNameError('That routine already exists')
+    }
+    const routine = { name: trimmed, exerciseIds: [...new Set(exerciseIds)] }
+    return db.routines.put(id === undefined ? routine : { id, ...routine })
+  })
+}
+
+export async function deleteRoutine(id: number): Promise<void> {
+  await db.routines.delete(id)
+}
+
+/** Records' ids by name, as names are compared. */
+const idsByName = (records: { id: number; name: string }[]) =>
+  new Map(records.map(({ id, name }) => [normalizeName(name), id]))
+
+/**
+ * Adds the routines whose name is free. Must run inside a transaction on db.routines.
+ * `exerciseIds` has every exercise that they name.
+ */
+async function addRoutines(
+  routines: Backup['routines'],
+  exerciseIds: Map<string, number>,
+): Promise<void> {
+  const taken = idsByName(await db.routines.toArray())
+  for (const { name, exercises } of routines) {
+    if (taken.has(normalizeName(name))) continue
+    const ids = exercises.map((exercise) => requireId(exerciseIds, exercise))
+    taken.set(normalizeName(name), await saveRoutine({ name, exerciseIds: ids }))
+  }
+}
+
+function requireId(ids: Map<string, number>, name: string): number {
+  const id = ids.get(normalizeName(name))
+  if (id === undefined) throw new Error('Exercise not found')
+  return id
+}
+
+/** Adds "Push day", "Pull day" and "Leg day", except where the name is taken. */
+export function addExampleRoutines(): Promise<void> {
+  return db.transaction('rw', db.routines, db.exercises, async () => {
+    await addRoutines(EXAMPLE_ROUTINES, idsByName(await db.exercises.toArray()))
   })
 }
 
@@ -263,4 +364,97 @@ export async function exportRows(): Promise<Parameters<typeof toCsv>[0]> {
     }
   }
   return rows
+}
+
+/** Everything but the workout in progress, and exercises that nothing needs. */
+export function createBackup(): Promise<Backup> {
+  return db.transaction('r', db.tables, async () => {
+    const [history, exercises, routines, unit] = await Promise.all([
+      listHistory(),
+      listExercises(),
+      listRoutines(),
+      getUnit(),
+    ])
+    const names = new Map(exercises.map(({ id, name }) => [id, name]))
+    const workouts = history
+      .reverse()
+      .map(({ workout: { startedAt, finishedAt }, sets }) => ({
+        startedAt,
+        // The clock may have been set back meanwhile, which a backup is checked for.
+        finishedAt: Math.max(startedAt, finishedAt!),
+        sets: sets.flatMap(({ exerciseId, weightKg, reps }) => {
+          const exercise = names.get(exerciseId)
+          return exercise === undefined ? [] : [{ exercise, weightKg, reps }]
+        }),
+      }))
+      .filter(({ sets }) => sets.length > 0)
+    const savedRoutines = routines.map(({ name, exerciseIds }) => ({
+      name,
+      exercises: exerciseIds.flatMap((id) => names.get(id) ?? []),
+    }))
+    const used = new Set([
+      ...workouts.flatMap(({ sets }) => sets.map(({ exercise }) => exercise)),
+      ...savedRoutines.flatMap((routine) => routine.exercises),
+    ])
+
+    return {
+      app: 'workout-tracker',
+      format: 1,
+      savedAt: Date.now(),
+      unit,
+      exercises: exercises
+        .filter(({ name, custom, note }) => custom || note || used.has(name))
+        .map(({ name, custom, note }) => (note ? { name, custom, note } : { name, custom })),
+      routines: savedRoutines,
+      workouts,
+    }
+  })
+}
+
+/**
+ * Adds what is in the backup and not here yet, all of it or nothing. What is here stays as
+ * it is: a workout counts as here if one started at the same time, even one in progress.
+ * Returns the number of workouts added and skipped.
+ */
+export function restoreBackup(backup: Backup): Promise<{ added: number; skipped: number }> {
+  return db.transaction('rw', db.tables, async () => {
+    const exercises = await db.exercises.toArray()
+    const exerciseIds = idsByName(exercises)
+    const noted = new Set(exercises.filter(({ note }) => note).map(({ id }) => id))
+    for (const { name, custom, note } of backup.exercises) {
+      const id =
+        exerciseIds.get(normalizeName(name)) ?? (await db.exercises.add({ name, custom }))
+      exerciseIds.set(normalizeName(name), id)
+      if (!note || noted.has(id)) continue
+      await setExerciseNote(id, note)
+      noted.add(id)
+    }
+
+    await addRoutines(backup.routines, exerciseIds)
+
+    const starts = new Set((await db.workouts.toArray()).map(({ startedAt }) => startedAt))
+    if (starts.size === 0) await setUnit(backup.unit)
+    const missing = backup.workouts.filter(({ startedAt }) => {
+      if (starts.has(startedAt)) return false
+      starts.add(startedAt)
+      return true
+    })
+    const workoutIds = await db.workouts.bulkAdd(
+      missing.map(({ startedAt, finishedAt }) => ({ startedAt, finishedAt })),
+      { allKeys: true },
+    )
+    await db.sets.bulkAdd(
+      missing.flatMap(({ sets }, index) =>
+        sets.map(({ exercise, weightKg, reps }, position) => ({
+          workoutId: workoutIds[index],
+          exerciseId: requireId(exerciseIds, exercise),
+          weightKg,
+          reps,
+          order: position + 1,
+          done: true,
+        })),
+      ),
+    )
+    return { added: missing.length, skipped: backup.workouts.length - missing.length }
+  })
 }

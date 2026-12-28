@@ -145,6 +145,36 @@ describe('when something goes wrong', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't read your workouts.")
   })
 
+  it('says to close the app elsewhere while that holds up an upgrade, then carries on', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await db.delete()
+    // Version 1, in a page that does not answer, such as a frozen one.
+    const held = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open('workout-tracker', 10)
+      request.onupgradeneeded = () => {
+        const { result } = request
+        for (const name of ['exercises', 'workouts', 'sets']) {
+          result.createObjectStore(name, { keyPath: 'id', autoIncrement: true })
+        }
+        const { transaction } = request
+        transaction!.objectStore('workouts').createIndex('startedAt', 'startedAt')
+        transaction!.objectStore('sets').createIndex('workoutId', 'workoutId')
+        transaction!.objectStore('sets').createIndex('exerciseId', 'exerciseId')
+        result.createObjectStore('settings', { keyPath: 'key' })
+      }
+      request.onsuccess = () => resolve(request.result)
+    })
+    render(<App />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Close the other tabs or windows of this app',
+    )
+
+    held.close()
+    expect(await screen.findByText('No finished workouts yet.')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('does not blame the database for another kind of crash', async () => {
     // A workout with a broken date fails on the screen, not in the read.
     vi.spyOn(repo, 'listFinishedWorkouts').mockResolvedValue([{ id: 1, startedAt: 1n as unknown as number, finishedAt: 2 }])

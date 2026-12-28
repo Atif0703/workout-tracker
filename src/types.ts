@@ -4,6 +4,15 @@ export interface Exercise {
   id: number
   name: string
   custom: boolean
+  /** Never blank. */
+  note?: string
+}
+
+export interface Routine {
+  id: number
+  name: string
+  /** In order, each once. An exercise may no longer exist. */
+  exerciseIds: number[]
 }
 
 export interface Workout {
