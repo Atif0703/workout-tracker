@@ -17,6 +17,10 @@ describe('formatSets', () => {
     expect(formatSets([set(0, 12), set(0, 1)], 'kg')).toEqual(['12 reps', '1 rep'])
   })
 
+  it('shows a weight as its field does, with the 2 decimals that were typed', () => {
+    expect(formatSets([set(61.25, 8)], 'kg')).toEqual(['1 × 8 @ 61.25 kg'])
+  })
+
   it('shows weights in pounds', () => {
     expect(formatSets([set(60, 8)], 'lb')).toEqual(['1 × 8 @ 132.3 lb'])
     expect(formatSets([set(60, 8), set(62.5, 6)], 'lb')).toEqual([

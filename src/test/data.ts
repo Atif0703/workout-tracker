@@ -1,5 +1,6 @@
 import { db } from '../db/db.ts'
 import * as repo from '../db/repo.ts'
+import { noteDrafts } from '../lib/noteDrafts.ts'
 import { clearRests } from '../lib/restTimers.ts'
 import { clearScrolls } from '../lib/scrollPositions.ts'
 
@@ -8,6 +9,7 @@ export async function resetDatabase() {
   await db.open()
   // Workout ids start again, so rest timers of earlier tests must go too.
   clearRests()
+  noteDrafts.clear()
   // Every test's first page has the same router key.
   clearScrolls()
 }

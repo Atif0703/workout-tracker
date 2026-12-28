@@ -1,7 +1,7 @@
 import type { Backup } from '../lib/backup.ts'
 import type { toCsv } from '../lib/csv.ts'
 import { normalizeName } from '../lib/names.ts'
-import { MAX_AMOUNT } from '../lib/validate.ts'
+import { MAX_AMOUNT, MAX_NOTE } from '../lib/validate.ts'
 import type { Exercise, Routine, Session, SetEntry, Unit, Workout } from '../types.ts'
 import { db } from './db.ts'
 import { nextMoment } from './moment.ts'
@@ -299,6 +299,66 @@ export async function getSessions(exerciseId: number, limit?: number): Promise<S
     .slice(0, limit)
 }
 
+// How many of the newest workouts to look through whole for the last time of an exercise.
+const RECENT_WORKOUTS = 50
+
+/**
+ * For each of these exercises, its newest session in a finished workout that started before
+ * this one. Exercises without any are left out. Reads none of this workout's own sets, so that
+ * a live query of it doesn't run again for every digit that is typed in one.
+ */
+export function getLastSessions(
+  workoutId: number,
+  exerciseIds: number[],
+): Promise<Map<number, Session>> {
+  return db.transaction('r', db.workouts, db.sets, async () => {
+    const sessions = new Map<number, Session>()
+    const workout = await getWorkout(workoutId)
+    if (!workout) return sessions
+
+    const earlier = await db.workouts
+      .where('startedAt')
+      .below(workout.startedAt)
+      .reverse()
+      .filter(isFinished)
+      .toArray()
+
+    function find(exerciseId: number, sets: SetEntry[]) {
+      const own = sets.filter((set) => set.done && set.exerciseId === exerciseId)
+      const workoutIds = new Set(own.map((set) => set.workoutId))
+      const last = earlier.find(({ id }) => workoutIds.has(id))
+      if (!last) return
+      sessions.set(exerciseId, {
+        workoutId: last.id,
+        date: last.startedAt,
+        sets: own
+          .filter((set) => set.workoutId === last.id)
+          .sort((a, b) => a.order - b.order),
+      })
+    }
+
+    const recent = await db.sets
+      .where('workoutId')
+      .anyOf(earlier.slice(0, RECENT_WORKOUTS).map(({ id }) => id))
+      .toArray()
+    for (const exerciseId of exerciseIds) find(exerciseId, recent)
+
+    // What is left was not done for long, if ever, so it has few sets.
+    const missing = exerciseIds.filter((id) => !sessions.has(id))
+    if (missing.length === 0 || earlier.length <= RECENT_WORKOUTS) return sessions
+    const ownKeys = new Set(await db.sets.where('workoutId').equals(workoutId).primaryKeys())
+    for (const exerciseId of missing) {
+      const keys = await db.sets.where('exerciseId').equals(exerciseId).primaryKeys()
+      const sets = await db.sets.bulkGet(keys.filter((key) => !ownKeys.has(key)))
+      find(
+        exerciseId,
+        sets.filter((set) => set !== undefined),
+      )
+    }
+    return sessions
+  })
+}
+
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
 
@@ -329,10 +389,10 @@ export async function addExercise(name: string): Promise<number> {
   })
 }
 
-/** A blank note removes it. */
+/** A blank note removes it. One longer than its field takes is cut, as no backup could hold it. */
 export async function setExerciseNote(id: number, note: string): Promise<void> {
   // Dexie deletes a property that is set to undefined.
-  await db.exercises.update(id, { note: note.trim() || undefined })
+  await db.exercises.update(id, { note: note.trim().slice(0, MAX_NOTE).trimEnd() || undefined })
 }
 
 /** Alphabetical, ignoring case. */

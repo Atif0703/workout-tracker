@@ -1,6 +1,7 @@
 import { Check, X } from 'lucide-react'
 import * as m from 'motion/react-m'
 import { useId, useState } from 'react'
+import { compareParts, compareSets } from '../lib/compare.ts'
 import { createDoubleTapGuard } from '../lib/doubleTap.ts'
 import { cn } from '../lib/utils.ts'
 import type { SetEntry, Unit } from '../types.ts'
@@ -14,12 +15,14 @@ interface Props {
   /** Position within its exercise, from 1. */
   number: number
   unit: Unit
+  /** The set with the same number last time, if any. */
+  before?: Pick<SetEntry, 'weightKg' | 'reps'>
   onWrite: WriteSet
   onConfirm: () => void
   onDelete: () => void
 }
 
-export function SetRow({ set, readAt, number, unit, onWrite, onConfirm, onDelete }: Props) {
+export function SetRow({ set, readAt, number, unit, before, onWrite, onConfirm, onDelete }: Props) {
   const { weight, reps, toggleDone } = useSetFields(set, readAt, unit, onWrite)
   const [repeatsConfirm] = useState(createDoubleTapGuard)
   const messageId = useId()
@@ -93,9 +96,27 @@ export function SetRow({ set, readAt, number, unit, onWrite, onConfirm, onDelete
       >
         <X aria-hidden />
       </Button>
+      {set.done && before && <Difference set={set} before={before} unit={unit} />}
       {weight.message && <Message id={`${messageId}weight`}>{weight.message}</Message>}
       {reps.message && <Message id={`${messageId}reps`}>{reps.message}</Message>}
     </div>
+  )
+}
+
+/** Not announced, as it changes with every digit that is typed. */
+function Difference({ set, before, unit }: Required<Pick<Props, 'set' | 'before' | 'unit'>>) {
+  const { weight, reps } = compareParts(set, before, unit)
+  return (
+    <p className="col-start-2 -col-end-1 px-1 pb-0.5 text-sm text-muted-foreground tabular-nums">
+      {weight ? (
+        <>
+          <span className={cn(weight.startsWith('+') && 'font-semibold text-primary')}>{weight}</span>
+          {reps && `, ${reps}`}
+        </>
+      ) : (
+        compareSets(set, before, unit)
+      )}
+    </p>
   )
 }
 

@@ -1,14 +1,16 @@
 import { X } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
+import { MonthCalendar } from '../components/MonthCalendar.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { useConfirm } from '../components/useConfirm.ts'
+import { useLocalDay } from '../components/useLocalDay.ts'
 import { WorkoutSummary } from '../components/WorkoutSummary.tsx'
 import * as repo from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
 import { focusTitle } from '../lib/focus.ts'
-import { dateLabels } from '../lib/format.ts'
+import { dateLabels, dayLabel, localDay } from '../lib/format.ts'
 
 async function loadHistory() {
   const [history, exercises] = await Promise.all([repo.listHistory(), repo.listExercises()])
@@ -22,7 +24,30 @@ export function History() {
   const confirm = useConfirm()
   const links = useRef(new Map<number, HTMLAnchorElement>())
 
+  const today = useLocalDay()
+  // In the address, so that it is still there on coming back from a workout.
+  const [params, setParams] = useSearchParams()
+
   const labels = data && dateLabels(data.history.map(({ workout }) => workout.startedAt))
+  const rows = data?.history.map((entry, index) => ({
+    ...entry,
+    label: labels![index],
+    day: localDay(entry.workout.startedAt),
+  }))
+  const counts = new Map<string, number>()
+  for (const { day } of rows ?? []) counts.set(day, (counts.get(day) ?? 0) + 1)
+  // A day whose last workout was deleted no longer counts as chosen.
+  const chosen = params.get('day')
+  const selected = chosen !== null && counts.has(chosen) ? chosen : null
+  const shown = selected ? rows?.filter(({ day }) => day === selected) : rows
+
+  const select = (day: string | null) => setParams(day ? { day } : {}, { replace: true })
+
+  function showAll() {
+    select(null)
+    // The button that was pressed goes.
+    focusTitle()
+  }
 
   /** `neighbour` is the row to focus afterwards, if any remains. */
   async function remove(id: number, label: string, neighbour: number | undefined) {
@@ -55,11 +80,21 @@ export function History() {
         </p>
       )}
       {data?.history.length === 0 && <p className="text-muted-foreground">No finished workouts yet.</p>}
-      {data && data.history.length > 0 && (
+      {counts.size > 0 && (
+        <MonthCalendar counts={counts} today={today} selected={selected} onSelect={select} />
+      )}
+      {selected && shown && (
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="heading">{dayLabel(shown[0].workout.startedAt)}</h2>
+          <Button type="button" variant="secondary" onClick={showAll}>
+            Show all
+          </Button>
+        </div>
+      )}
+      {data && shown && shown.length > 0 && (
         <ul className="card divide-y overflow-hidden">
-          {data.history.map(({ workout, sets }, index) => {
-            const label = labels![index]
-            const neighbour = data.history[index + 1] ?? data.history[index - 1]
+          {shown.map(({ workout, sets, label }, index) => {
+            const neighbour = shown[index + 1] ?? shown[index - 1]
             return (
               <li key={workout.id} className="flex items-center pr-1.5">
                 <Link

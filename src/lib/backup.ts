@@ -1,6 +1,7 @@
 import type { Unit } from '../types.ts'
 import { localDay } from './format.ts'
 import { normalizeName } from './names.ts'
+import { MAX_NOTE } from './validate.ts'
 
 /** What a backup file holds. Exercises go by name, as their ids differ between devices. */
 export interface Backup {
@@ -69,7 +70,7 @@ function toTime(value: unknown): number {
 
 function toExercise(value: unknown): Backup['exercises'][number] {
   const { name, custom, note = '' } = toObject(value)
-  check(typeof custom === 'boolean' && typeof note === 'string')
+  check(typeof custom === 'boolean' && typeof note === 'string' && note.trim().length <= MAX_NOTE)
   const exercise = { name: toName(name), custom }
   return note.trim() ? { ...exercise, note: note.trim() } : exercise
 }

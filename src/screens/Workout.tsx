@@ -1,9 +1,10 @@
 import { ChevronRight, Plus } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { BackButton } from '../components/BackButton.tsx'
 import { ExercisePicker } from '../components/ExercisePicker.tsx'
+import { NotePreview } from '../components/NotePreview.tsx'
 import { RestTimer } from '../components/RestTimer.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { SetItem } from '../components/SetItem.tsx'
@@ -18,7 +19,7 @@ import type { WriteSet } from '../components/useSetFields.ts'
 import { nextMoment } from '../db/moment.ts'
 import * as repo from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
-import { dateLabels, dayLabel, localDay } from '../lib/format.ts'
+import { dateLabels, dayLabel, formatSets, localDay } from '../lib/format.ts'
 import { normalizeName } from '../lib/names.ts'
 import { clearRest, getRestStart, startRest } from '../lib/restTimers.ts'
 import { saveScroll, takeScroll } from '../lib/scrollPositions.ts'
@@ -79,6 +80,12 @@ function createQueue() {
 
 function WorkoutScreen({ id }: { id: number }) {
   const data = useRead(() => loadWorkout(id), [id])
+  // Read apart from the workout, which is read again for every digit that is typed.
+  const exerciseIds = data ? [...new Set(data.sets.map((set) => set.exerciseId))] : null
+  const lastSessions = useRead(
+    async () => exerciseIds && repo.getLastSessions(id, exerciseIds),
+    [id, exerciseIds?.toSorted().join()],
+  )
   const navigate = useNavigate()
   const [picking, setPicking] = useState(false)
   // Set while this screen is deleting its own workout.
@@ -113,7 +120,7 @@ function WorkoutScreen({ id }: { id: number }) {
 
   // Back from an exercise's page, returns to where the screen was scrolled, once the
   // sets are there to scroll to.
-  const loaded = Boolean(data)
+  const loaded = Boolean(data && lastSessions)
   useLayoutEffect(() => {
     const top = loaded ? takeScroll(visit) : undefined
     // The top needs no scrolling to.
@@ -121,7 +128,8 @@ function WorkoutScreen({ id }: { id: number }) {
   }, [loaded, visit])
 
   // The workout can be deleted just before we leave: don't call that "not found".
-  if (data === undefined || (data === null && leaving)) return <ScreenTitle>Workout</ScreenTitle>
+  const isLoading = data === undefined || (data !== null && !lastSessions)
+  if (isLoading || (data === null && leaving)) return <ScreenTitle>Workout</ScreenTitle>
   if (data === null) {
     return (
       <div className="flex flex-col gap-4">
@@ -137,6 +145,7 @@ function WorkoutScreen({ id }: { id: number }) {
   const { workout, sets, exercises, unit, readAt } = data
   const isFinished = workout.finishedAt !== null
   const names = new Map(exercises.map((exercise) => [exercise.id, exercise.name]))
+  const notes = new Map(exercises.map((exercise) => [exercise.id, exercise.note]))
   const groups = groupByExercise(sets)
   const added = new Set(sets.map((set) => set.exerciseId))
 
@@ -337,64 +346,82 @@ function WorkoutScreen({ id }: { id: number }) {
             : 'Workout'}
       </ScreenTitle>
 
-      {groups.map(([exerciseId, exerciseSets]) => (
-        <section
-          key={exerciseId}
-          className="card flex flex-col gap-1 px-1.5 pt-1.5 pb-2.5 xs:px-2.5"
-          aria-labelledby={`exercise-${exerciseId}`}
-        >
-          <h2 id={`exercise-${exerciseId}`} className="heading px-1.5">
-            <Link
-              className="inline-flex min-h-11 min-w-11 items-center gap-1 wrap-anywhere"
-              to={`/exercises/${exerciseId}`}
-              onClick={() => saveScroll(visit, window.scrollY)}
+      {groups.map(([exerciseId, exerciseSets]) => {
+        const last = lastSessions?.get(exerciseId)
+        const note = notes.get(exerciseId)
+        return (
+          <section
+            key={exerciseId}
+            className="card flex flex-col gap-1 px-1.5 pt-1.5 pb-2.5 xs:px-2.5"
+            aria-labelledby={`exercise-${exerciseId}`}
+          >
+            <h2 id={`exercise-${exerciseId}`} className="heading px-1.5">
+              <Link
+                className="inline-flex min-h-11 min-w-11 items-center gap-1 wrap-anywhere"
+                to={`/exercises/${exerciseId}`}
+                onClick={() => saveScroll(visit, window.scrollY)}
+              >
+                {names.get(exerciseId)}
+                <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+              </Link>
+            </h2>
+            {last && (
+              <p className="px-1.5 text-sm text-muted-foreground tabular-nums">
+                {/* With the time if it was earlier today. */}
+                Last time, {dateLabels([last.date, workout.startedAt])[0]}:{' '}
+                {formatSets(last.sets, unit).map((line, index) => (
+                  <Fragment key={index}>
+                    {index > 0 && ', '}
+                    <span className="whitespace-nowrap">{line}</span>
+                  </Fragment>
+                ))}
+              </p>
+            )}
+            {note && <NotePreview note={note} />}
+            <div
+              className="grid grid-cols-(--set-columns) gap-1 px-1 text-center text-xs font-medium text-muted-foreground xs:gap-1.5"
+              aria-hidden="true"
             >
-              {names.get(exerciseId)}
-              <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground" />
-            </Link>
-          </h2>
-          <div
-            className="grid grid-cols-(--set-columns) gap-1 px-1 text-center text-xs font-medium text-muted-foreground xs:gap-1.5"
-            aria-hidden="true"
-          >
-            <span>Set</span>
-            <span>{unit}</span>
-            <span>Reps</span>
-          </div>
-          <ol>
-            <AnimatePresence initial={false}>
-              {exerciseSets.map((set, index) => (
-                <SetItem key={set.id}>
-                  <SetRow
-                    // A new unit re-reads the stored weight, so the text matches its label.
-                    key={unit}
-                    set={set}
-                    number={index + 1}
-                    unit={unit}
-                    readAt={readAt}
-                    onWrite={saveSet(set.id)}
-                    onConfirm={() => {
-                      if (!isFinished) beginRest()
-                    }}
-                    onDelete={() => void requestDelete(set.id)}
-                  />
-                </SetItem>
-              ))}
-            </AnimatePresence>
-          </ol>
-          <Button
-            type="button"
-            variant="secondary"
-            className="mx-1"
-            onClick={() =>
-              void attempt([`add-set:${exerciseId}`], () => repo.addSet(id, exerciseId))
-            }
-          >
-            <Plus aria-hidden />
-            Add set
-          </Button>
-        </section>
-      ))}
+              <span>Set</span>
+              <span>{unit}</span>
+              <span>Reps</span>
+            </div>
+            <ol>
+              <AnimatePresence initial={false}>
+                {exerciseSets.map((set, index) => (
+                  <SetItem key={set.id}>
+                    <SetRow
+                      // A new unit re-reads the stored weight, so the text matches its label.
+                      key={unit}
+                      set={set}
+                      number={index + 1}
+                      unit={unit}
+                      before={last?.sets[index]}
+                      readAt={readAt}
+                      onWrite={saveSet(set.id)}
+                      onConfirm={() => {
+                        if (!isFinished) beginRest()
+                      }}
+                      onDelete={() => void requestDelete(set.id)}
+                    />
+                  </SetItem>
+                ))}
+              </AnimatePresence>
+            </ol>
+            <Button
+              type="button"
+              variant="secondary"
+              className="mx-1"
+              onClick={() =>
+                void attempt([`add-set:${exerciseId}`], () => repo.addSet(id, exerciseId))
+              }
+            >
+              <Plus aria-hidden />
+              Add set
+            </Button>
+          </section>
+        )
+      })}
 
       {picking ? (
         <ExercisePicker

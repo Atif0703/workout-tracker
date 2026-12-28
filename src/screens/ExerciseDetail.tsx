@@ -1,5 +1,6 @@
 import { Link, useParams } from 'react-router'
 import { BackButton } from '../components/BackButton.tsx'
+import { ExerciseNote } from '../components/ExerciseNote.tsx'
 import { ProgressChart } from '../components/ProgressChart.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
@@ -61,6 +62,7 @@ function ExerciseScreen({ id }: { id: number }) {
       {back}
       <ScreenTitle>{exercise.name}</ScreenTitle>
       <ProgressChart series={progressSeries(sessions)} unit={unit} />
+      <ExerciseNote exerciseId={exercise.id} note={exercise.note ?? ''} />
 
       {recent.length > 0 && (
         <section className="card" aria-labelledby="recent-sessions">

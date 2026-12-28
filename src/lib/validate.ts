@@ -6,6 +6,9 @@ const WHOLE_NUMBER = /^\d+$/
 /** The most that a set's weight, in the user's unit, and its reps can be: beyond any real one. */
 export const MAX_AMOUNT = 9999
 
+/** The most characters that the note of an exercise can have. */
+export const MAX_NOTE = 1000
+
 /** Whether this is a number, but more than can be entered. */
 export const isTooMuch = (text: string) =>
   WEIGHT.test(text.trim()) && Number(text.trim().replace(',', '.')) > MAX_AMOUNT

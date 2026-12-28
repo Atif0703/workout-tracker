@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BackupError, backupFile, parseBackup, readBackup, type Backup } from './backup.ts'
+import { MAX_NOTE } from './validate.ts'
 
 const BACKUP: Backup = {
   app: 'workout-tracker',
@@ -148,6 +149,14 @@ describe('limits', () => {
 
   it('checks the length before what is listed', () => {
     expect(() => parseBackup(withValue('workouts', times(100_001, null)))).toThrow(TOO_BIG)
+  })
+
+  it('takes a note as long as can be typed, and no longer', () => {
+    const longest = 'é'.repeat(MAX_NOTE)
+    const read = (note: string) => parseBackup(withValue('exercises.1.note', note)).exercises[1].note
+
+    expect(read(` ${longest}\n`)).toBe(longest)
+    expect(() => read(`${longest}é`)).toThrow(new BackupError(DAMAGED))
   })
 
   // Stored before there was a limit to what can be typed. Restoring lowers and reports it.

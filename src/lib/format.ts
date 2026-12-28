@@ -1,6 +1,6 @@
 import type { SetEntry, Unit } from '../types.ts'
 import type { progressSeries } from './stats.ts'
-import { toDisplay } from './units.ts'
+import { toFieldText } from './units.ts'
 
 type Metric = ReturnType<typeof progressSeries>['metric']
 
@@ -12,17 +12,17 @@ export function formatValue(value: number, metric: Metric, unit: Unit): string {
 
 /** A session's sets: one line when they are all alike, otherwise a line per set. */
 export function formatSets(sets: Pick<SetEntry, 'weightKg' | 'reps'>[], unit: Unit): string[] {
-  const shown = sets.map(({ weightKg, reps }) => ({ weight: toDisplay(weightKg, unit), reps }))
+  const shown = sets.map(({ weightKg, reps }) => ({ weight: toFieldText(weightKg, unit), reps }))
   const [first] = shown
   const reps = (count: number) => formatValue(count, 'reps', unit)
 
   if (shown.every((set) => set.weight === first.weight && set.reps === first.reps)) {
-    return first.weight === 0
+    return first.weight === '0'
       ? [`${shown.length} × ${reps(first.reps)}`]
       : [`${shown.length} × ${first.reps} @ ${first.weight} ${unit}`]
   }
   return shown.map((set) =>
-    set.weight === 0 ? reps(set.reps) : `${set.weight} ${unit} × ${set.reps}`,
+    set.weight === '0' ? reps(set.reps) : `${set.weight} ${unit} × ${set.reps}`,
   )
 }
 

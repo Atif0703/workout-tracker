@@ -7,7 +7,10 @@ A small app for logging sets and reps at the gym, one-handed on a phone.
 - Start a workout, add exercises and tick off each set. Weight and reps are filled in from last time.
 - Save routines such as "Push day" and start one in one tap.
 - A rest timer starts after each set.
+- Each set you confirm shows how it compares with last time.
 - Each exercise shows your recent sessions and a chart of your progress.
+- Keep a note on an exercise, such as the seat height, and see it while you train.
+- A calendar marks the days you trained.
 - It works offline and can be installed on a phone's home screen.
 
 ## Run, test and build

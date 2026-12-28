@@ -1,6 +1,8 @@
 import { liveQuery } from 'dexie'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseBackup } from '../lib/backup.ts'
 import { toCsv } from '../lib/csv.ts'
+import { MAX_NOTE } from '../lib/validate.ts'
 import type { SetEntry } from '../types.ts'
 import { db } from './db.ts'
 import * as repo from './repo.ts'
@@ -731,5 +733,98 @@ describe('updateSet while typing', () => {
 
     db.sets.hook('updating').unsubscribe(fail)
     expect(edit).toEqual({})
+  })
+})
+
+describe('getLastSessions', () => {
+  it('has the newest earlier session of each exercise, with its done sets in order', async () => {
+    const [squat, bench, plank] = await Promise.all(['Squat', 'Bench Press', 'Plank'].map(exerciseId))
+    const older = await finishedWorkout(1000, bench, [[60, 8]])
+    await finishedWorkout(2000, squat, [[90, 5]])
+    const newer = await finishedWorkout(3000, squat, [
+      [100, 5],
+      [102.5, 3],
+    ])
+    const id = await startWorkoutAt(4000)
+    await logSet(id, squat, 105, 5)
+
+    const last = await repo.getLastSessions(id, [squat, bench, plank])
+
+    expect([...last.keys()].sort()).toEqual([squat, bench].sort())
+    expect(last.get(squat)).toMatchObject({
+      workoutId: newer,
+      date: 3000,
+      sets: [
+        { weightKg: 100, reps: 5 },
+        { weightKg: 102.5, reps: 3 },
+      ],
+    })
+    expect(last.get(bench)).toMatchObject({ workoutId: older, date: 1000 })
+  })
+
+  it('goes back from an old workout, not to a later one or itself', async () => {
+    const squat = await exerciseId('Squat')
+    const first = await finishedWorkout(1000, squat, [[80, 5]])
+    const second = await finishedWorkout(2000, squat, [[90, 5]])
+    await finishedWorkout(3000, squat, [[100, 5]])
+
+    expect((await repo.getLastSessions(second, [squat])).get(squat)?.workoutId).toBe(first)
+    expect((await repo.getLastSessions(first, [squat])).size).toBe(0)
+  })
+
+  it('skips a workout in progress, and sessions with no done set', async () => {
+    const squat = await exerciseId('Squat')
+    const first = await finishedWorkout(1000, squat, [[80, 5]])
+    const undone = await finishedWorkout(2000, squat, [[90, 5]])
+    const [set] = await repo.getWorkoutSets(undone)
+    await repo.updateSet(set.id, { done: false })
+    await db.workouts.add({ startedAt: 2500, finishedAt: null })
+    const last = await finishedWorkoutRecord(3000)
+
+    expect((await repo.getLastSessions(last, [squat])).get(squat)?.workoutId).toBe(first)
+  })
+
+  it('finds one from hundreds of workouts ago', async () => {
+    const [squat, bench] = await Promise.all(['Squat', 'Bench Press'].map(exerciseId))
+    const old = await finishedWorkout(1000, bench, [[60, 8]])
+    for (let day = 0; day < 230; day++) {
+      const workoutId = await finishedWorkoutRecord(2000 + day)
+      await db.sets.add({ workoutId, exerciseId: squat, weightKg: 100, reps: 5, order: 1, done: true })
+    }
+    const id = await finishedWorkoutRecord(9000)
+
+    const last = await repo.getLastSessions(id, [bench, squat])
+
+    expect(last.get(bench)?.workoutId).toBe(old)
+    expect(last.get(squat)?.date).toBe(2229)
+  })
+
+  it('is empty for a workout that is gone', async () => {
+    expect((await repo.getLastSessions(99, [await exerciseId('Squat')])).size).toBe(0)
+  })
+})
+
+const finishedWorkoutRecord = (startedAt: number) =>
+  db.workouts.add({ startedAt, finishedAt: startedAt + 1 })
+
+describe('setExerciseNote', () => {
+  it('trims, keeps line breaks, and removes a blank note', async () => {
+    const id = await exerciseId('Squat')
+
+    await repo.setExerciseNote(id, '  Seat 4\nSlow \n')
+    expect((await repo.getExercise(id))?.note).toBe('Seat 4\nSlow')
+
+    await repo.setExerciseNote(id, ' \n ')
+    expect(await repo.getExercise(id)).not.toHaveProperty('note')
+  })
+
+  it('stores no more than a backup can hold', async () => {
+    const id = await exerciseId('Squat')
+
+    await repo.setExerciseNote(id, 'x'.repeat(MAX_NOTE + 5))
+
+    expect((await repo.getExercise(id))?.note).toHaveLength(MAX_NOTE)
+    const backup = JSON.stringify(await repo.createBackup())
+    expect(() => parseBackup(backup)).not.toThrow()
   })
 })
