@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppProviders } from '../components/AppProviders.tsx'
 import { db } from '../db/db.ts'
@@ -289,7 +289,7 @@ describe('typing', () => {
     await expectStored(id, { weightKg: 123456, reps: 5, done: true })
   })
 
-  it('keeps the saved values of a done set edited to something invalid', async () => {
+  it('keeps the saved values of a done set whose reps are emptied', async () => {
     await finishedWorkout([['Squat', 100, 5]])
     const id = await workoutWith('Squat')
     const [set] = await storedSets(id)
@@ -304,7 +304,8 @@ describe('typing', () => {
     expect(weight()).not.toHaveAttribute('aria-invalid', 'true')
     await expectStored(id, { weightKg: 100, reps: 5, done: true })
     await user.click(button('Undo set 1'))
-    expect(await findButton('Confirm set 1')).toBeDisabled()
+    expect(await findButton('Confirm set 1')).toBeEnabled()
+    expect(reps()).toHaveValue('5')
   })
 
   it('saves edits to a done set straight away', async () => {
@@ -487,16 +488,6 @@ describe('a number that turns out to be no good', () => {
     expect(weight()).toHaveValue('')
   })
 
-  it('is no trouble for retyping an emptied field', async () => {
-    const { id, user } = await squat()
-
-    await user.clear(weight())
-    await expectStored(id, { weightKg: 100, reps: 5, done: true })
-    await user.type(weight(), '105', { skipClick: true })
-
-    await expectStored(id, { weightKg: 105, reps: 5, done: true })
-  })
-
   it('says so when it cannot be put back, and finishing does it', async () => {
     const { id, user } = await squat()
     vi.spyOn(repo, 'putBackSet').mockRejectedValueOnce(new Error('disk full'))
@@ -548,6 +539,250 @@ describe('a number that turns out to be no good', () => {
 
       await expectStored(id, { weightKg: 80, reps: 5 })
     })
+  })
+})
+
+describe('emptying a field', () => {
+  /** A set of 100 kg × 5. */
+  async function squat({ done = true } = {}) {
+    await finishedWorkout([['Squat', 100, 5]])
+    const id = await workoutWith('Squat')
+    const [set] = await storedSets(id)
+    await repo.updateSet(set.id, { done })
+    const user = userEvent.setup()
+    const view = renderWorkout(id)
+    await findReps()
+    /** Presses keys in the field that has the focus. */
+    const press = (keys: string) => user.keyboard(keys)
+    return { id, setId: set.id, user, press, view }
+  }
+  const BACKSPACES = '{End}{Backspace}{Backspace}{Backspace}'
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  const leave = () => act(() => (document.activeElement as HTMLElement).blur())
+
+  it.each([true, false])(
+    'with Backspace keeps the number of a set (confirmed: %s), shown again on leaving it',
+    async (done) => {
+      const { id, user, press } = await squat({ done })
+      await user.click(weight())
+
+      await press(BACKSPACES)
+
+      expect(weight()).toHaveValue('')
+      await expectStored(id, { weightKg: 100, reps: 5, done })
+      leave()
+      expect(weight()).toHaveValue('100')
+      expect(weight()).not.toHaveAttribute('aria-invalid', 'true')
+      expect(button(done ? 'Undo set 1' : 'Confirm set 1')).toBeEnabled()
+      await settle()
+      expect(weight()).toHaveValue('100')
+    },
+  )
+
+  it('shows the number again at once, even while it is being put back', async () => {
+    const { id, user, press } = await squat()
+    let finish!: () => void
+    const { putBackSet } = repo
+    vi.spyOn(repo, 'putBackSet').mockImplementation(async (...undo) => {
+      await new Promise<void>((resolve) => (finish = resolve))
+      await putBackSet(...undo)
+    })
+    await user.click(weight())
+    await press(BACKSPACES)
+
+    leave()
+    expect(weight()).toHaveValue('100')
+    await settle()
+    expect(weight()).toHaveValue('100')
+
+    await act(async () => finish())
+    await expectStored(id, { weightKg: 100, reps: 5 })
+    expect(weight()).toHaveValue('100')
+  })
+
+  it('and typing another number saves that', async () => {
+    const { id, user, press } = await squat()
+    await user.click(weight())
+    await press(BACKSPACES)
+
+    await press('80')
+
+    await expectStored(id, { weightKg: 80, reps: 5, done: true })
+    leave()
+    expect(weight()).toHaveValue('80')
+  })
+
+  it('is not what typing over a selected number does, which keeps what was typed', async () => {
+    const { id, user, press } = await squat()
+    await user.click(weight())
+
+    await press('8')
+    leave()
+
+    await expectStored(id, { weightKg: 8, reps: 5 })
+    expect(weight()).toHaveValue('8')
+  })
+
+  it('goes back to a number saved before, once the field is entered again', async () => {
+    const { id, user, press } = await squat()
+    await user.click(weight())
+    await press('80')
+    await user.click(reps())
+    await user.click(weight())
+
+    await press('{End}{Backspace}{Backspace}')
+
+    await expectStored(id, { weightKg: 80, reps: 5 })
+    leave()
+    expect(weight()).toHaveValue('80')
+  })
+
+  it('and then changing the other field saves only that', async () => {
+    const { id, user, press } = await squat()
+    await user.click(weight())
+    await press(BACKSPACES)
+
+    await user.click(reps())
+    expect(weight()).toHaveValue('100')
+    await press('8')
+
+    await expectStored(id, { weightKg: 100, reps: 8, done: true })
+  })
+
+  it('one after the other keeps both numbers', async () => {
+    const { id, user, press, view } = await squat()
+    await user.click(weight())
+    await press(BACKSPACES)
+    await user.click(reps())
+    await press('{Backspace}')
+
+    await expectStored(id, { weightKg: 100, reps: 5, done: true })
+    // Left without leaving the field.
+    view.unmount()
+    renderWorkout(id)
+    expect(await findReps()).toHaveValue('5')
+    expect(weight()).toHaveValue('100')
+  })
+
+  it('leaves a blank set blank, with the other field as typed', async () => {
+    const id = await workoutWith('Squat')
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await user.type(await findReps(), '8')
+    await user.click(weight())
+    await user.keyboard('60')
+    await expectStored(id, { weightKg: 60, reps: 8 })
+
+    await user.keyboard('{Backspace}{Backspace}')
+
+    await expectStored(id, { weightKg: 0, reps: 0, done: false })
+    leave()
+    expect(weight()).toHaveValue('')
+    expect(reps()).toHaveValue('8')
+    expect(button('Confirm set 1')).toBeDisabled()
+    await user.type(weight(), '70')
+    await expectStored(id, { weightKg: 70, reps: 8 })
+  })
+
+  it('is over with finishing, which keeps the number', async () => {
+    const { id, user, press } = await squat()
+    await user.click(weight())
+    await press(BACKSPACES)
+
+    // At once, and without the field losing the focus.
+    fireEvent.click(button('Finish workout'))
+
+    await screen.findByText('Today screen')
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5, done: true }])
+  })
+
+  it('is no way to confirm, or to lose the number by undoing', async () => {
+    const { id, user, press } = await squat()
+    await user.click(weight())
+    await press(BACKSPACES)
+
+    // As on an iPhone, where a button does not take the focus.
+    fireEvent.click(button('Undo set 1'))
+    await expectStored(id, { weightKg: 100, reps: 5, done: false })
+    expect(await findButton('Confirm set 1')).toBeDisabled()
+    expect(weight()).toHaveValue('')
+
+    leave()
+    expect(weight()).toHaveValue('100')
+    expect(button('Confirm set 1')).toBeEnabled()
+  })
+
+  it('goes back to what was confirmed in the same visit to the field', async () => {
+    const { id, user, press } = await squat({ done: false })
+    await user.click(weight())
+    await press('110')
+    fireEvent.click(button('Confirm set 1'))
+    await findButton('Undo set 1')
+
+    await press(BACKSPACES)
+
+    await expectStored(id, { weightKg: 110, reps: 5, done: true })
+    leave()
+    expect(weight()).toHaveValue('110')
+  })
+
+  it('is given up when the unit changes', async () => {
+    const { id, user, press } = await squat()
+    await user.click(weight())
+    await press(BACKSPACES)
+
+    await act(() => repo.setUnit('lb'))
+
+    expect(await screen.findByRole('textbox', { name: 'Set 1 weight (lb)' })).toHaveValue('220.5')
+    await expectStored(id, { weightKg: 100, reps: 5 })
+  })
+
+  it('gives way to a number from another tab', async () => {
+    const { id, setId, user, press } = await squat()
+    await user.click(weight())
+    await press(BACKSPACES)
+    await expectStored(id, { weightKg: 100 })
+
+    await act(() => repo.updateSet(setId, { weightKg: 90 }))
+    await settle()
+    expect(weight()).toHaveValue('')
+    leave()
+
+    expect(weight()).toHaveValue('90')
+    await expectStored(id, { weightKg: 90, reps: 5 })
+  })
+
+  it('leaves a blank set to another tab that fills it in and confirms it', async () => {
+    const id = await workoutWith('Squat')
+    const [set] = await storedSets(id)
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await user.type(await findReps(), '8')
+    await user.click(weight())
+    await user.keyboard('6{Backspace}')
+    await expectStored(id, { weightKg: 0, reps: 0 })
+
+    await act(() => repo.updateSet(set.id, { weightKg: 90, reps: 3, done: true }))
+    await findButton('Undo set 1')
+    leave()
+
+    expect(weight()).toHaveValue('90')
+    await expectStored(id, { weightKg: 90, reps: 3, done: true })
+  })
+
+  it('shows the number again when putting it back failed, and finishing does it', async () => {
+    const { id, user, press } = await squat()
+    vi.spyOn(repo, 'putBackSet').mockRejectedValueOnce(new Error('disk full'))
+    await user.click(weight())
+    await press(BACKSPACES)
+    await screen.findByRole('alert')
+
+    leave()
+    expect(weight()).toHaveValue('100')
+    await user.click(button('Finish workout'))
+
+    await screen.findByText('Today screen')
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5 }])
   })
 })
 
@@ -712,6 +947,56 @@ describe('finishing', () => {
     await act(() => storedSets(id))
 
     expect(dialog()).not.toBeInTheDocument()
+  })
+})
+
+describe('a screen that was left while it works', () => {
+  /** With a link to leave by, and a screen before it. */
+  function renderBetween(id: number) {
+    render(
+      <MemoryRouter initialEntries={['/', '/history', `/workout/${id}`]}>
+        <AppProviders>
+          <Routes>
+            <Route path="/" element={<p>Today screen</p>} />
+            <Route path="/history" element={<p>History screen</p>} />
+            <Route path="/exercises" element={<p>Exercises screen</p>} />
+            <Route path="/workout/:id" element={<Workout />} />
+          </Routes>
+          <Link to="/exercises">Exercises</Link>
+        </AppProviders>
+      </MemoryRouter>,
+    )
+    return userEvent.setup()
+  }
+
+  it('does not go to Today once the workout is finished', async () => {
+    const id = await squatSet({ done: true })
+    let finish!: () => void
+    vi.spyOn(repo, 'finishWorkout').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const user = renderBetween(id)
+    await user.click(await findButton('Finish workout'))
+    await waitFor(() => expect(repo.finishWorkout).toHaveBeenCalled())
+
+    await user.click(screen.getByRole('link', { name: 'Exercises' }))
+    await act(async () => finish())
+
+    expect(screen.getByText('Exercises screen')).toBeInTheDocument()
+  })
+
+  it('does not go back once the last set, and with it the workout, is deleted', async () => {
+    const id = await finishedWorkout([['Squat', 100, 5]])
+    let finish!: () => void
+    vi.spyOn(repo, 'deleteSet').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const user = renderBetween(id)
+    await user.click(await findButton('Delete set 1'))
+    await readDialog()
+    await user.click(button('Delete workout'))
+    await waitFor(() => expect(repo.deleteSet).toHaveBeenCalled())
+
+    await user.click(screen.getByRole('link', { name: 'Exercises' }))
+    await act(async () => finish())
+
+    expect(screen.getByText('Exercises screen')).toBeInTheDocument()
   })
 })
 
@@ -915,11 +1200,25 @@ describe('the save error', () => {
     change(reps(), '8')
     await screen.findByRole('alert')
 
-    change(reps(), '')
-    fireEvent.click(button('Undo set 1'))
+    // Something else that works.
+    fireEvent.click(button('Add set'))
 
-    await findButton('Confirm set 1')
+    await findButton('Confirm set 2')
     expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('clears once the failed value is emptied, which keeps the one before', async () => {
+    const id = await squatSet({ done: true })
+    renderWorkout(id)
+    await findReps()
+    failNextSetUpdate()
+    change(reps(), '8')
+    await screen.findByRole('alert')
+
+    change(reps(), '')
+
+    await noError()
+    await expectStored(id, { reps: 5, done: true })
   })
 
   it('clears when the set that failed to save is deleted', async () => {

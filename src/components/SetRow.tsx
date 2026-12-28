@@ -44,8 +44,8 @@ export function SetRow({ set, number, unit, onSave, onPutBack, onConfirm, onDele
   }
 
   /**
-   * Undoes what was stored of a text that is refused now, such as the 1234 of 12345, so that
-   * no shortened number stays behind. The text itself stays, as unsaved.
+   * Undoes what was stored on the way to a text that is refused or empty, such as the 1234 of
+   * 12345, so that no shortened number stays behind. The text itself stays, as unsaved.
    */
   async function putBack(name: 'weight' | 'reps') {
     // What was blank goes back to that as a whole: one number alone is not a set.
@@ -57,13 +57,13 @@ export function SetRow({ set, number, unit, onSave, onPutBack, onConfirm, onDele
     if (weightUndo) {
       undo.weightKg = weightUndo
       const text = wasBlank ? '' : toFieldText(weightUndo.to, unit)
-      writes.push(weight.startWrite({ text: null, stored: text, value: weightUndo.to }))
+      writes.push(weight.startWrite({ text: null, stored: text, value: weightUndo.to, isUndo: true }))
     }
     const repsUndo = name === 'reps' || wasBlank ? reps.getUndo() : null
     if (repsUndo) {
       undo.reps = repsUndo
       const text = wasBlank ? '' : String(repsUndo.to)
-      writes.push(reps.startWrite({ text: null, stored: text, value: repsUndo.to }))
+      writes.push(reps.startWrite({ text: null, stored: text, value: repsUndo.to, isUndo: true }))
     }
     if (name === 'weight' || (wasBlank && weight.text !== '')) weight.markUnstored()
     if (name === 'reps' || (wasBlank && reps.text !== '')) reps.markUnstored()
@@ -106,12 +106,22 @@ export function SetRow({ set, number, unit, onSave, onPutBack, onConfirm, onDele
     return saved
   }
 
-  /** Saves a field that was typed in. An empty one is only on its way to something else. */
+  /** Shows the number again in a field that is left empty, as that is what the set has. */
+  function leaveField(name: 'weight' | 'reps') {
+    const field = name === 'weight' ? weight : reps
+    if (field.text.trim() !== '') {
+      field.inputProps.onBlur()
+      return
+    }
+    const held = field.getHeld()
+    const isBlank = reps.getHeld() === 0
+    field.showHeld(isBlank ? '' : name === 'weight' ? toFieldText(held, unit) : String(held))
+  }
+
+  /** Saves a field that was typed in, or undoes the edit if the text is no number to store. */
   function type(name: 'weight' | 'reps', text: string) {
-    const isRefused =
-      text.trim() !== '' &&
-      (name === 'weight' ? parseSet(text, '1', stored) : parseSet('0', text, stored)) === null
-    if (isRefused) void putBack(name)
+    const parsed = name === 'weight' ? parseSet(text, '1', stored) : parseSet('0', text, stored)
+    if (parsed === null) void putBack(name)
     else void save(name === 'weight' ? text : weight.text, name === 'reps' ? text : reps.text)
   }
 
@@ -160,6 +170,7 @@ export function SetRow({ set, number, unit, onSave, onPutBack, onConfirm, onDele
           beginEdit()
           weight.inputProps.onFocus()
         }}
+        onBlur={() => leaveField('weight')}
         onChange={(event) => {
           weight.setText(event.target.value)
           type('weight', event.target.value)
@@ -178,6 +189,7 @@ export function SetRow({ set, number, unit, onSave, onPutBack, onConfirm, onDele
           beginEdit()
           reps.inputProps.onFocus()
         }}
+        onBlur={() => leaveField('reps')}
         onChange={(event) => {
           reps.setText(event.target.value)
           type('reps', event.target.value)

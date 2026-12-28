@@ -12,6 +12,7 @@ import { Button } from '../components/ui/button.tsx'
 import { useConfirm, type ConfirmOptions } from '../components/useConfirm.ts'
 import { useFinishWorkout } from '../components/useFinishWorkout.ts'
 import { useGoBack } from '../components/useGoBack.ts'
+import { useIsHere } from '../components/useIsHere.ts'
 import { useLocalDay } from '../components/useLocalDay.ts'
 import * as repo from '../db/repo.ts'
 import type { SetUndo } from '../db/repo.ts'
@@ -81,6 +82,7 @@ function WorkoutScreen({ id }: { id: number }) {
   // Set while this screen is deleting its own workout.
   const [leaving, setLeaving] = useState(false)
   const goBack = useGoBack('/history')
+  const isHere = useIsHere()
   const confirm = useConfirm()
   const finishWorkout = useFinishWorkout()
   const today = useLocalDay()
@@ -240,7 +242,8 @@ function WorkoutScreen({ id }: { id: number }) {
     const worked =
       (await saveEverything()) &&
       (await attempt(['finish'], async () => {
-        if (await finishWorkout(id, { onFinishing: () => setLeaving(true) })) navigate('/')
+        const finished = await finishWorkout(id, { onFinishing: () => setLeaving(true) })
+        if (finished && isHere()) navigate('/')
       }))
     if (!worked) {
       setLeaving(false)
@@ -291,8 +294,8 @@ function WorkoutScreen({ id }: { id: number }) {
     const remove = () => repo.deleteSet(setId)
     const deleted = await attempt(deleteKeys(setId), remove, { [`${setId}:delete`]: remove })
     if (removesWorkout) {
-      if (deleted) goBack()
-      else setLeaving(false)
+      if (!deleted) setLeaving(false)
+      else if (isHere()) goBack()
     }
     return null
   }

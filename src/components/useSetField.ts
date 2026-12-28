@@ -2,11 +2,13 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 /** A write of a field. */
 interface Write {
-  /** The text it was typed as. Null if the text shown is not what this stores. */
+  /** The text it was typed as. Null once the text shown is not what this stores. */
   text: string | null
   /** The text that storing it gives. */
   stored: string
   value: number
+  /** Whether it only puts back a number, unless another tab has stored one meanwhile. */
+  isUndo?: boolean
 }
 
 /**
@@ -71,8 +73,9 @@ export function useSetField(stored: string, value: number) {
       field.seenValue = value
       if (!field.written.includes(value)) {
         field.before = value
-        const isToBeSaved = (field.pending ?? field.failed)?.text != null
-        if (!isToBeSaved) field.held = value
+        // An own number that is still to be stored replaces it.
+        const write = field.pending ?? field.failed
+        if (!write || write.isUndo) field.held = value
       }
     }
     // A failed write was repeated by someone else, and worked.
@@ -125,8 +128,21 @@ export function useSetField(stored: string, value: number) {
     const field = state.current
     field.saved = null
     field.showsNews = false
-    // One that stores other text says nothing about this one.
-    if (field.pending?.text != null) field.pending = null
+    // A write on its way, or to be repeated, says nothing about this text.
+    const write = field.pending ?? field.failed
+    if (write) write.text = null
+  }
+
+  /** Call when leaving the field empty, with the text of the number that is held. */
+  function showHeld(heldText: string) {
+    const field = state.current
+    // As good as anything stored elsewhere and seen here, which is held then.
+    field.isNews = false
+    // Not known to be stored while a write that should do that is unsettled or has failed.
+    const write = field.pending ?? field.failed
+    if (write) write.text = heldText
+    else field.saved = heldText
+    setText(heldText)
   }
 
   /** What to store to undo the edit in progress, or null if nothing of it was stored. */
@@ -144,6 +160,7 @@ export function useSetField(stored: string, value: number) {
     startWrite,
     beginEdit,
     markUnstored,
+    showHeld,
     getUndo,
     getHeld: () => state.current.held,
     getBefore: () => state.current.before,
