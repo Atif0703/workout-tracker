@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -149,6 +149,16 @@ describe('export', () => {
     expect(blobs).toEqual([])
   })
 
+  it('no longer says so once there is something', async () => {
+    const { user } = renderSettings()
+    await user.click(await exportButton())
+    expect(screen.getByRole('status')).toHaveTextContent('Nothing to export')
+
+    await finishedWorkout([['Squat', 100, 5]])
+
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  })
+
   it('says so when the data cannot be read', async () => {
     vi.spyOn(repo, 'exportRows').mockRejectedValue(new Error('broken'))
     const { user } = renderSettings()
@@ -227,6 +237,16 @@ describe('backup', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Nothing to back up yet')
     expect(blobs).toEqual([])
+  })
+
+  it('no longer says so once there is something', async () => {
+    const { user } = renderSettings()
+    await user.click(await saveButton())
+    expect(screen.getByRole('status')).toHaveTextContent('Nothing to back up yet')
+
+    await repo.addExercise('Sled Push')
+
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
   })
 
   it('says so when the data cannot be read, and reads it again for the next tap', async () => {
@@ -331,5 +351,56 @@ describe('backup', () => {
     await user.upload(restoreInput(), file)
     expect(await screen.findByRole('status')).toHaveTextContent('Added 1 workout.')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+describe('while a file is being handed over', () => {
+  const ACTIONS = ['Save a backup', 'Export CSV']
+  const enabledButton = async (name: string) => {
+    const button = await screen.findByRole('button', { name })
+    await waitFor(() => expect(button).toBeEnabled())
+    return button
+  }
+
+  it.each(ACTIONS)('by "%s", nothing else can be done, and the focus comes back', async (name) => {
+    await finishedWorkout([['Squat', 100, 5]])
+    let finish!: () => void
+    const share = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)))
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    Object.assign(navigator, { canShare: () => true, share })
+    try {
+      const { user } = renderSettings()
+      await user.click(await enabledButton(name))
+
+      for (const action of ACTIONS) {
+        expect(screen.getByRole('button', { name: action })).toBeDisabled()
+      }
+      expect(screen.getByLabelText('Restore a backup')).toBeDisabled()
+      expect(await radio('kg')).toBeDisabled()
+      await user.click(screen.getByRole('button', { name }))
+      expect(share).toHaveBeenCalledOnce()
+
+      finish()
+      expect(await enabledButton(name)).toHaveFocus()
+      expect(await radio('kg')).toBeEnabled()
+    } finally {
+      Reflect.deleteProperty(navigator, 'canShare')
+      Reflect.deleteProperty(navigator, 'share')
+    }
+  })
+
+  it.each(ACTIONS)('a double tap on "%s" downloads once', async (name) => {
+    await finishedWorkout([['Squat', 100, 5]])
+    const { user } = renderSettings()
+    const button = await enabledButton(name)
+
+    await user.click(button)
+    // By now the download has begun, and the second tap of a double tap lands.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+    await user.click(button)
+
+    expect(names).toHaveLength(1)
+    await user.click(await enabledButton(name))
+    expect(names).toHaveLength(2)
   })
 })

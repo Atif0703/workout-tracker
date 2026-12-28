@@ -1,10 +1,10 @@
 import { Check, X } from 'lucide-react'
 import * as m from 'motion/react-m'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { createDoubleTapGuard } from '../lib/doubleTap.ts'
 import { toFieldText, toKg } from '../lib/units.ts'
 import { cn } from '../lib/utils.ts'
-import { parseSet } from '../lib/validate.ts'
+import { isTooMuch, MAX_AMOUNT, parseSet } from '../lib/validate.ts'
 import type { SetEntry, Unit } from '../types.ts'
 import { Button } from './ui/button.tsx'
 import { useSetField } from './useSetField.ts'
@@ -24,11 +24,15 @@ interface Props {
 
 export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props) {
   const isBlank = !set.done && set.reps === 0
-  const weight = useSetField(isBlank ? '' : toFieldText(set.weightKg, unit))
-  const reps = useSetField(isBlank ? '' : String(set.reps))
+  const stored = {
+    weight: isBlank ? '' : toFieldText(set.weightKg, unit),
+    reps: isBlank ? '' : String(set.reps),
+  }
+  const weight = useSetField(stored.weight)
+  const reps = useSetField(stored.reps)
   const [repeatsConfirm] = useState(createDoubleTapGuard)
 
-  const isValid = parseSet(weight.text, reps.text) !== null
+  const isValid = parseSet(weight.text, reps.text, stored) !== null
 
   /**
    * Writes whichever fields are not known to be stored, if valid, plus any extra patch.
@@ -36,7 +40,7 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
    * the rounding.
    */
   async function save(weightText: string, repsText: string, extra: SetPatch = {}) {
-    const parsed = parseSet(weightText, repsText)
+    const parsed = parseSet(weightText, repsText, stored)
     const patch = { ...extra }
     const writes: ((worked: boolean) => void)[] = []
     if (parsed && weight.isUnsaved(weightText)) {
@@ -67,6 +71,10 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
   const flag = (text: string, fieldIsValid: boolean) =>
     !fieldIsValid && (text !== '' || set.done)
 
+  const tooMuchId = useId()
+  const weightIsTooMuch = weight.text !== stored.weight && isTooMuch(weight.text)
+  const repsAreTooMuch = reps.text !== stored.reps && isTooMuch(reps.text)
+
   const fieldClass = cn(
     'field h-14 w-full px-0 text-center font-display text-[1.625rem] leading-none font-bold tabular-nums transition-colors duration-150 xs:text-[2rem]',
     set.done && 'border-primary bg-transparent',
@@ -91,7 +99,8 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         className={fieldClass}
         autoComplete="off"
         aria-label={`Set ${number} weight (${unit})`}
-        aria-invalid={flag(weight.text, parseSet(weight.text, '1') !== null)}
+        aria-invalid={flag(weight.text, parseSet(weight.text, '1', stored) !== null)}
+        aria-describedby={weightIsTooMuch ? tooMuchId : undefined}
         {...weight.inputProps}
         onChange={(event) => {
           weight.setText(event.target.value)
@@ -104,7 +113,8 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         className={fieldClass}
         autoComplete="off"
         aria-label={`Set ${number} reps`}
-        aria-invalid={flag(reps.text, parseSet('0', reps.text) !== null)}
+        aria-invalid={flag(reps.text, parseSet('0', reps.text, stored) !== null)}
+        aria-describedby={repsAreTooMuch ? tooMuchId : undefined}
         {...reps.inputProps}
         onChange={(event) => {
           reps.setText(event.target.value)
@@ -135,6 +145,11 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
       >
         <X aria-hidden />
       </Button>
+      {(weightIsTooMuch || repsAreTooMuch) && (
+        <p id={tooMuchId} role="alert" className="col-span-full px-1 text-danger">
+          The most you can enter is {MAX_AMOUNT}.
+        </p>
+      )}
     </div>
   )
 }

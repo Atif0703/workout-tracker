@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BackupError, backupFile, parseBackup, readBackup, type Backup } from './backup.ts'
+import { MAX_AMOUNT } from './validate.ts'
 
 const BACKUP: Backup = {
   app: 'workout-tracker',
@@ -129,6 +130,36 @@ describe('parseBackup', () => {
     const text = JSON.stringify(BACKUP).replace('61.23501', '1e999')
 
     expect(() => parseBackup(text)).toThrow(new BackupError(DAMAGED))
+  })
+})
+
+describe('limits', () => {
+  const TOO_BIG = new BackupError('This file is too big to be a backup.')
+  const times = (count: number, value: unknown) => Array.from({ length: count }, () => value)
+
+  it.each<[string, number, unknown]>([
+    ['exercises', 10_000, BACKUP.exercises[0]],
+    ['routines', 10_000, BACKUP.routines[1]],
+    ['routines.0.exercises', 10_000, 'Squat'],
+    ['workouts', 100_000, BACKUP.workouts[0]],
+    ['workouts.0.sets', 10_000, BACKUP.workouts[0].sets[0]],
+  ])('refuses %s with more than %i entries', (path, most, value) => {
+    expect(() => parseBackup(withValue(path, times(most + 1, value)))).toThrow(TOO_BIG)
+  })
+
+  it('checks the length before what is listed', () => {
+    expect(() => parseBackup(withValue('workouts', times(100_001, null)))).toThrow(TOO_BIG)
+  })
+
+  // Stored before there was a limit to what can be typed.
+  it('lowers a weight or reps above what can be typed', () => {
+    const set = { exercise: 'Squat', weightKg: 123_456.5, reps: 20_000 }
+
+    expect(parseBackup(withValue('workouts.0.sets.0', set)).workouts[0].sets[0]).toEqual({
+      exercise: 'Squat',
+      weightKg: MAX_AMOUNT,
+      reps: MAX_AMOUNT,
+    })
   })
 })
 

@@ -259,6 +259,12 @@ export function getRoutine(id: number): Promise<Routine | undefined> {
 /** A refused routine name. The message is meant to be shown to the user. */
 export class RoutineNameError extends Error {}
 
+/** A routine as it is stored: the name trimmed, and each exercise once. */
+const toRoutine = (name: string, exerciseIds: number[]): Omit<Routine, 'id'> => ({
+  name: name.trim(),
+  exerciseIds: [...new Set(exerciseIds)],
+})
+
 /**
  * Adds a routine, or replaces the one with the id. Exercises keep their order, each once.
  * Throws RoutineNameError for a blank or taken name.
@@ -277,7 +283,7 @@ export async function saveRoutine({
     if (routines.some((other) => other.id !== id && normalizeName(other.name) === taken)) {
       throw new RoutineNameError('That routine already exists')
     }
-    const routine = { name: trimmed, exerciseIds: [...new Set(exerciseIds)] }
+    const routine = toRoutine(name, exerciseIds)
     return db.routines.put(id === undefined ? routine : { id, ...routine })
   })
 }
@@ -298,12 +304,20 @@ async function addRoutines(
   routines: Backup['routines'],
   exerciseIds: Map<string, number>,
 ): Promise<void> {
-  const taken = idsByName(await db.routines.toArray())
-  for (const { name, exercises } of routines) {
-    if (taken.has(normalizeName(name))) continue
-    const ids = exercises.map((exercise) => requireId(exerciseIds, exercise))
-    taken.set(normalizeName(name), await saveRoutine({ name, exerciseIds: ids }))
-  }
+  const taken = new Set((await db.routines.toArray()).map(({ name }) => normalizeName(name)))
+  const missing = routines.filter(({ name }) => {
+    if (taken.has(normalizeName(name))) return false
+    taken.add(normalizeName(name))
+    return true
+  })
+  await db.routines.bulkAdd(
+    missing.map(({ name, exercises }) =>
+      toRoutine(
+        name,
+        exercises.map((exercise) => requireId(exerciseIds, exercise)),
+      ),
+    ),
+  )
 }
 
 function requireId(ids: Map<string, number>, name: string): number {

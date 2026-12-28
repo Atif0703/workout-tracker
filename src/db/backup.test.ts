@@ -98,6 +98,18 @@ describe('createBackup', () => {
     expect(backup.routines).toEqual([{ name: 'Old', exercises: ['Dip'] }])
   })
 
+  it('keeps numbers above what can be typed now, and can be restored', async () => {
+    await addWorkout(1000, 2000, [['Squat', 1_000_000, 50_000]])
+
+    const backup = await repo.createBackup()
+
+    expect(backup.workouts[0].sets).toEqual([
+      { exercise: 'Squat', weightKg: 1_000_000, reps: 50_000 },
+    ])
+    await resetDatabase()
+    expect(await repo.restoreBackup(viaFile(backup))).toEqual({ added: 1, skipped: 0 })
+  })
+
   it('can be restored even if the clock was set back during a workout', async () => {
     await addWorkout(5000, 1000, [['Squat', 100, 5]])
 
@@ -108,6 +120,30 @@ describe('createBackup', () => {
 })
 
 describe('restoreBackup', () => {
+  it('adds many routines without reading them all again for each', async () => {
+    await repo.saveRoutine({ name: 'Day 5', exerciseIds: await Promise.all(['Dip'].map(exerciseId)) })
+    const names = Array.from({ length: 2000 }, (_, index) => `Day ${index}`)
+    const read = vi.spyOn(db.routines, 'toArray')
+
+    await repo.restoreBackup({
+      app: 'workout-tracker',
+      format: 1,
+      savedAt: 1,
+      unit: 'kg',
+      exercises: [{ name: 'Squat', custom: false }],
+      // One of them twice, and an exercise twice.
+      routines: [...names, ' day 7'].map((name) => ({ name, exercises: ['Squat', 'squat'] })),
+      workouts: [],
+    })
+
+    expect(read).toHaveBeenCalledOnce()
+    const routines = await db.routines.toArray()
+    expect(routines).toHaveLength(2000)
+    const [squat, dip] = await Promise.all(['Squat', 'Dip'].map(exerciseId))
+    expect(routines.find(({ name }) => name === 'Day 5')!.exerciseIds).toEqual([dip])
+    expect(routines.find(({ name }) => name === 'Day 7')!.exerciseIds).toEqual([squat])
+  })
+
   async function saved() {
     await fillDatabase()
     const backup = viaFile(await repo.createBackup())

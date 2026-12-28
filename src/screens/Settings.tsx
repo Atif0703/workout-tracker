@@ -6,6 +6,8 @@ import * as repo from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
 import { BackupError, backupFile, readBackup, type Backup } from '../lib/backup.ts'
 import { toCsv } from '../lib/csv.ts'
+import { DOUBLE_TAP_TIME } from '../lib/doubleTap.ts'
+import { isFocusLost } from '../lib/focus.ts'
 import { localDay } from '../lib/format.ts'
 import { saveFile } from '../lib/saveFile.ts'
 import { cn } from '../lib/utils.ts'
@@ -44,8 +46,15 @@ export function Settings() {
   const backup = useRead(loadBackup, [failedReads])
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
-  const [restoring, setRestoring] = useState(false)
+  /** What there was nothing of to save, until there is. */
+  const [nothingTo, setNothingTo] = useState<'export' | 'back up' | null>(null)
+  if (nothingTo === 'export' && rows && rows.length > 0) setNothingTo(null)
+  if (nothingTo === 'back up' && backup && !isEmpty(backup)) setNothingTo(null)
+  // While a file is saved or restored, nothing else can be done here.
+  const [busy, setBusy] = useState(false)
   const restoreInput = useRef<HTMLInputElement>(null)
+  /** What was pressed to start that. */
+  const pressed = useRef<HTMLElement | null>(null)
 
   async function chooseUnit(choice: Unit) {
     try {
@@ -56,38 +65,56 @@ export function Settings() {
     }
   }
 
+  function begin(control: HTMLElement) {
+    pressed.current = control
+    setBusy(true)
+  }
+
+  function clearMessages() {
+    setError(null)
+    setStatus(null)
+    setNothingTo(null)
+  }
+
   /** Hands over what was read as a file. `failed` is the message if that goes wrong. */
   async function save<T>(data: T | null | undefined, toFile: (data: T) => File, failed: string) {
     try {
       if (!data) throw new Error('The data could not be read')
       await saveFile(toFile(data))
+      // A download begins at once, so the second tap of a double tap would make another.
+      await new Promise((resolve) => setTimeout(resolve, DOUBLE_TAP_TIME))
     } catch {
       if (data === null) setFailedReads((count) => count + 1)
       setError(failed)
     }
+    setBusy(false)
   }
 
-  async function exportCsv() {
-    setError(null)
-    setStatus(rows?.length === 0 ? 'Nothing to export yet. Finish a workout first.' : null)
-    if (rows?.length === 0) return
+  async function exportCsv(button: HTMLElement) {
+    clearMessages()
+    if (rows?.length === 0) {
+      setNothingTo('export')
+      return
+    }
+    begin(button)
     await save(rows, csvFile, "Couldn't export your workouts. Please try again.")
   }
 
-  async function saveBackup() {
-    const nothing = backup && isEmpty(backup)
-    setError(null)
-    setStatus(nothing ? 'Nothing to back up yet. Finish a workout first.' : null)
-    if (nothing) return
+  async function saveBackup(button: HTMLElement) {
+    clearMessages()
+    if (backup && isEmpty(backup)) {
+      setNothingTo('back up')
+      return
+    }
+    begin(button)
     const toFile = (data: Backup) => backupFile({ ...data, savedAt: Date.now() })
     await save(backup, toFile, "Couldn't save a backup. Please try again.")
   }
 
   async function restore(file: File | undefined) {
     if (!file) return
-    setError(null)
-    setStatus(null)
-    setRestoring(true)
+    clearMessages()
+    begin(restoreInput.current!)
     try {
       setStatus(describeRestored(await repo.restoreBackup(await readBackup(file))))
     } catch (error) {
@@ -97,19 +124,17 @@ export function Settings() {
           : "Couldn't restore the backup. Nothing was changed. Please try again.",
       )
     }
-    setRestoring(false)
+    setBusy(false)
   }
 
-  // Once restored: lets the same file be chosen again, and gives back the focus that
-  // disabling the input took.
-  const wasRestoring = useRef(false)
+  // Once done: lets the same file be chosen again, and gives back the focus that disabling
+  // the control took.
   useEffect(() => {
-    if (wasRestoring.current && !restoring) {
-      restoreInput.current!.value = ''
-      if (document.activeElement === document.body) restoreInput.current!.focus()
-    }
-    wasRestoring.current = restoring
-  }, [restoring])
+    if (busy || !pressed.current) return
+    restoreInput.current!.value = ''
+    if (isFocusLost()) pressed.current.focus({ preventScroll: true })
+    pressed.current = null
+  }, [busy])
 
   return (
     <div className="flex flex-col gap-4">
@@ -122,13 +147,14 @@ export function Settings() {
             {UNITS.map((choice) => (
               <label
                 key={choice}
-                className="relative flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-md font-display text-xl font-bold text-muted-foreground transition-colors duration-150 has-checked:bg-foreground has-checked:text-background has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-foreground"
+                className="relative flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-md font-display text-xl font-bold text-muted-foreground transition-colors duration-150 has-checked:bg-foreground has-checked:text-background has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-foreground has-disabled:cursor-default has-disabled:opacity-40"
               >
                 <input
                   type="radio"
                   name="unit"
-                  className="absolute inset-0 cursor-pointer appearance-none outline-none"
+                  className="absolute inset-0 cursor-pointer appearance-none outline-none disabled:cursor-default"
                   checked={unit === choice}
+                  disabled={busy}
                   onChange={() => void chooseUnit(choice)}
                 />
                 {choice}
@@ -147,8 +173,8 @@ export function Settings() {
         </p>
         <Button
           type="button"
-          disabled={backup === undefined || restoring}
-          onClick={() => void saveBackup()}
+          disabled={backup === undefined || busy}
+          onClick={(event) => void saveBackup(event.currentTarget)}
         >
           <Save aria-hidden />
           Save a backup
@@ -160,7 +186,7 @@ export function Settings() {
           variant="secondary"
           className={cn(
             'relative has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-foreground',
-            restoring && 'opacity-40 active:scale-100',
+            busy && 'opacity-40 active:scale-100',
           )}
         >
           <label>
@@ -170,7 +196,7 @@ export function Settings() {
               ref={restoreInput}
               type="file"
               className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
-              disabled={restoring}
+              disabled={busy}
               onChange={(event) => void restore(event.target.files?.[0])}
             />
           </label>
@@ -178,12 +204,13 @@ export function Settings() {
         <Button
           type="button"
           variant="secondary"
-          disabled={rows === undefined || restoring}
-          onClick={() => void exportCsv()}
+          disabled={rows === undefined || busy}
+          onClick={(event) => void exportCsv(event.currentTarget)}
         >
           <Download aria-hidden />
           Export CSV
         </Button>
+        {nothingTo && <p role="status">Nothing to {nothingTo} yet. Finish a workout first.</p>}
         {status && <p role="status">{status}</p>}
         {error && (
           <p role="alert" className="text-danger">

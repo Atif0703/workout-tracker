@@ -17,8 +17,9 @@ function roundStep(size: number): number {
  * largest value (and at least 4), so a tiny change doesn't look like a big one.
  */
 export function valueAxis(values: number[]): { domain: [number, number]; ticks: number[] } {
-  const min = Math.min(...values)
-  const max = Math.max(...values)
+  // Not spread into Math.min, which takes only so many arguments.
+  const min = values.reduce((a, b) => Math.min(a, b))
+  const max = values.reduce((a, b) => Math.max(a, b))
   const span = Math.max(max - min, max * 0.2, 4)
   const middle = (min + max) / 2
   const low = Math.max(0, middle - span * 0.65)

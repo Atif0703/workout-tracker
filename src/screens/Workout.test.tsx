@@ -249,6 +249,47 @@ describe('typing', () => {
     await expectStored(id, { weightKg: 1, reps: 8 })
   })
 
+  it.each([
+    ['weight', () => weight()],
+    ['reps', () => reps()],
+  ])('says what the most is when the %s is more, and does not save it', async (_, field) => {
+    await finishedWorkout([['Squat', 100, 5]])
+    const id = await workoutWith('Squat')
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await findReps()
+
+    await user.clear(field())
+    await user.type(field(), '12345')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The most you can enter is 9999.')
+    expect(field()).toHaveAccessibleDescription('The most you can enter is 9999.')
+    expect(field()).toHaveValue('12345')
+    expect(button('Confirm set 1')).toBeDisabled()
+    const [set] = await storedSets(id)
+    expect(Math.max(set.weightKg, set.reps)).toBe(1234)
+
+    await user.type(field(), '{Backspace}')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(button('Confirm set 1')).toBeEnabled()
+  })
+
+  it('leaves numbers stored before there was a limit usable', async () => {
+    await finishedWorkout([['Squat', 123456, 20000]])
+    const id = await workoutWith('Squat')
+    const user = userEvent.setup()
+    renderWorkout(id)
+
+    expect(await findReps()).toHaveValue('20000')
+    expect(weight()).toHaveValue('123456')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.clear(reps())
+    await user.type(reps(), '5')
+    await user.click(button('Confirm set 1'))
+
+    await expectStored(id, { weightKg: 123456, reps: 5, done: true })
+  })
+
   it('keeps the saved values of a done set edited to something invalid', async () => {
     await finishedWorkout([['Squat', 100, 5]])
     const id = await workoutWith('Squat')

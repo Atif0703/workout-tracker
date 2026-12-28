@@ -32,6 +32,12 @@ describe('valueAxis', () => {
     expect(ticks.every(Number.isInteger)).toBe(true)
   })
 
+  it('takes any number of values', () => {
+    const values = Array.from({ length: 300_000 }, (_, index) => index % 100)
+
+    expect(valueAxis(values)).toEqual(valueAxis([0, 99]))
+  })
+
   it('keeps a tiny change looking small', () => {
     expect(covered([80, 80.5])).toBeLessThan(0.1)
     expect(covered([10, 11])).toBeLessThan(0.3)

@@ -1,6 +1,7 @@
 import type { Unit } from '../types.ts'
 import { localDay } from './format.ts'
 import { normalizeName } from './names.ts'
+import { MAX_AMOUNT } from './validate.ts'
 
 /** What a backup file holds. Exercises go by name, as their ids differ between devices. */
 export interface Backup {
@@ -24,12 +25,16 @@ export class BackupError extends Error {}
 const FORMAT = 1
 // Decades of training: a set takes some 50 bytes.
 const MAX_BYTES = 20 * 1024 * 1024
+// How long the lists may be: far beyond what anyone could enter.
+const MAX_WORKOUTS = 100_000
+const MAX_ENTRIES = 10_000
 /** The latest time that a Date can hold. */
 const MAX_TIME = 8.64e15
 // How the app's own files start, to recognize one that was cut off.
 const OWN_START = /^\s*\{\s*"app"\s*:\s*"workout-tracker"/
 
 const foreign = () => new BackupError("This isn't a Workout Tracker backup file.")
+const tooBig = () => new BackupError('This file is too big to be a backup.')
 const damaged = () => new BackupError("This backup file is damaged, so it can't be restored.")
 
 /** Throws unless the condition holds. */
@@ -47,8 +52,9 @@ function toObject(value: unknown): Fields {
   return value
 }
 
-function toList(value: unknown): unknown[] {
+function toList(value: unknown, most = MAX_ENTRIES): unknown[] {
   check(Array.isArray(value))
+  if (value.length > most) throw tooBig()
   return value
 }
 
@@ -69,12 +75,20 @@ function toExercise(value: unknown): Backup['exercises'][number] {
   return note.trim() ? { ...exercise, note: note.trim() } : exercise
 }
 
-// The same limits as parseSet has for what is typed.
+/**
+ * The same limits as parseSet has for what is typed. A number above the maximum is lowered to
+ * it, not refused: it may have been stored before there was one, and the app must be able to
+ * restore its own backups.
+ */
 function toSet(value: unknown, toListed: (name: unknown) => string) {
   const { exercise, weightKg, reps } = toObject(value)
   check(typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg >= 0)
   check(typeof reps === 'number' && Number.isSafeInteger(reps) && reps >= 1)
-  return { exercise: toListed(exercise), weightKg, reps }
+  return {
+    exercise: toListed(exercise),
+    weightKg: Math.min(weightKg, MAX_AMOUNT),
+    reps: Math.min(reps, MAX_AMOUNT),
+  }
 }
 
 function parseJson(text: string): unknown {
@@ -116,7 +130,7 @@ export function parseBackup(text: string): Backup {
       const routine = toObject(value)
       return { name: toName(routine.name), exercises: toList(routine.exercises).map(toListed) }
     }),
-    workouts: toList(file.workouts).map((value) => {
+    workouts: toList(file.workouts, MAX_WORKOUTS).map((value) => {
       const workout = toObject(value)
       const startedAt = toTime(workout.startedAt)
       const finishedAt = toTime(workout.finishedAt)
@@ -134,6 +148,6 @@ export function backupFile(backup: Backup): File {
 
 /** Reads a file that the user chose. Throws a BackupError if it is not a good backup. */
 export async function readBackup(file: File): Promise<Backup> {
-  if (file.size > MAX_BYTES) throw new BackupError('This file is too big to be a backup.')
+  if (file.size > MAX_BYTES) throw tooBig()
   return parseBackup(await file.text())
 }
