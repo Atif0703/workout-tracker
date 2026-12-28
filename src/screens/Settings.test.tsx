@@ -291,9 +291,17 @@ describe('backup', () => {
   })
 
   it.each([
-    [{ added: 12, skipped: 0 }, 'Added 12 workouts.'],
-    [{ added: 2, skipped: 1 }, 'Added 2 workouts. 1 was already here.'],
-    [{ added: 0, skipped: 0 }, 'Restored. There were no workouts in the backup.'],
+    [{ added: 12, skipped: 0, lowered: 0 }, 'Added 12 workouts.'],
+    [{ added: 2, skipped: 1, lowered: 0 }, 'Added 2 workouts. 1 was already here.'],
+    [{ added: 0, skipped: 0, lowered: 0 }, 'Restored. There were no workouts in the backup.'],
+    [
+      { added: 1, skipped: 0, lowered: 2 },
+      'Added 1 workout. 2 sets were over 9999 and were lowered to it.',
+    ],
+    [
+      { added: 2, skipped: 3, lowered: 1 },
+      'Added 2 workouts. 3 were already here. 1 set was over 9999 and was lowered to it.',
+    ],
   ])('words %j as "%s"', async (result, message) => {
     const file = await backupOf(0)
     vi.spyOn(repo, 'restoreBackup').mockResolvedValue(result)
@@ -306,7 +314,7 @@ describe('backup', () => {
 
   it('cannot be started twice, and gives the focus back', async () => {
     const file = await backupOf(0)
-    let finish!: (result: { added: number; skipped: number }) => void
+    let finish!: (result: { added: number; skipped: number; lowered: number }) => void
     const restore = vi
       .spyOn(repo, 'restoreBackup')
       .mockReturnValue(new Promise((resolve) => (finish = resolve)))
@@ -319,7 +327,7 @@ describe('backup', () => {
       expect(screen.getByRole('button', { name })).toBeDisabled()
     }
 
-    finish({ added: 1, skipped: 0 })
+    finish({ added: 1, skipped: 0, lowered: 0 })
     await waitFor(() => expect(restoreInput()).toBeEnabled())
     expect(restoreInput()).toHaveFocus()
   })

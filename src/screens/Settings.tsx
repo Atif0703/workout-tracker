@@ -1,16 +1,17 @@
 import { Download, Save, Upload } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
+import { useBusy } from '../components/useBusy.ts'
 import * as repo from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
 import { BackupError, backupFile, readBackup, type Backup } from '../lib/backup.ts'
 import { toCsv } from '../lib/csv.ts'
 import { DOUBLE_TAP_TIME } from '../lib/doubleTap.ts'
-import { isFocusLost } from '../lib/focus.ts'
 import { localDay } from '../lib/format.ts'
 import { saveFile } from '../lib/saveFile.ts'
 import { cn } from '../lib/utils.ts'
+import { MAX_AMOUNT } from '../lib/validate.ts'
 import type { Unit } from '../types.ts'
 
 const UNITS: Unit[] = ['kg', 'lb']
@@ -29,12 +30,22 @@ function csvFile(rows: Parameters<typeof toCsv>[0]) {
 const isEmpty = ({ workouts, exercises, routines }: Backup) =>
   workouts.length + exercises.length + routines.length === 0
 
-function describeRestored({ added, skipped }: { added: number; skipped: number }) {
+function describeRestored({
+  added,
+  skipped,
+  lowered,
+}: Awaited<ReturnType<typeof repo.restoreBackup>>) {
   if (added + skipped === 0) return 'Restored. There were no workouts in the backup.'
-  const first =
-    added === 0 ? 'No new workouts.' : `Added ${added} ${added === 1 ? 'workout' : 'workouts'}.`
-  if (skipped === 0) return first
-  return `${first} ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.`
+  const were = (count: number) => (count === 1 ? 'was' : 'were')
+  const parts = [
+    added === 0 ? 'No new workouts.' : `Added ${added} ${added === 1 ? 'workout' : 'workouts'}.`,
+  ]
+  if (skipped > 0) parts.push(`${skipped} ${were(skipped)} already here.`)
+  if (lowered > 0) {
+    const sets = `${lowered} ${lowered === 1 ? 'set' : 'sets'}`
+    parts.push(`${sets} ${were(lowered)} over ${MAX_AMOUNT} and ${were(lowered)} lowered to it.`)
+  }
+  return parts.join(' ')
 }
 
 export function Settings() {
@@ -51,10 +62,7 @@ export function Settings() {
   if (nothingTo === 'export' && rows && rows.length > 0) setNothingTo(null)
   if (nothingTo === 'back up' && backup && !isEmpty(backup)) setNothingTo(null)
   // While a file is saved or restored, nothing else can be done here.
-  const [busy, setBusy] = useState(false)
-  const restoreInput = useRef<HTMLInputElement>(null)
-  /** What was pressed to start that. */
-  const pressed = useRef<HTMLElement | null>(null)
+  const { busy, run } = useBusy()
 
   async function chooseUnit(choice: Unit) {
     try {
@@ -63,11 +71,6 @@ export function Settings() {
     } catch {
       setError("Couldn't save the unit. Please try again.")
     }
-  }
-
-  function begin(control: HTMLElement) {
-    pressed.current = control
-    setBusy(true)
   }
 
   function clearMessages() {
@@ -87,7 +90,6 @@ export function Settings() {
       if (data === null) setFailedReads((count) => count + 1)
       setError(failed)
     }
-    setBusy(false)
   }
 
   async function exportCsv(button: HTMLElement) {
@@ -96,8 +98,8 @@ export function Settings() {
       setNothingTo('export')
       return
     }
-    begin(button)
-    await save(rows, csvFile, "Couldn't export your workouts. Please try again.")
+    const failed = "Couldn't export your workouts. Please try again."
+    await run(button, () => save(rows, csvFile, failed))
   }
 
   async function saveBackup(button: HTMLElement) {
@@ -106,35 +108,29 @@ export function Settings() {
       setNothingTo('back up')
       return
     }
-    begin(button)
     const toFile = (data: Backup) => backupFile({ ...data, savedAt: Date.now() })
-    await save(backup, toFile, "Couldn't save a backup. Please try again.")
+    const failed = "Couldn't save a backup. Please try again."
+    await run(button, () => save(backup, toFile, failed))
   }
 
-  async function restore(file: File | undefined) {
+  async function restore(input: HTMLInputElement) {
+    const file = input.files?.[0]
     if (!file) return
     clearMessages()
-    begin(restoreInput.current!)
-    try {
-      setStatus(describeRestored(await repo.restoreBackup(await readBackup(file))))
-    } catch (error) {
-      setError(
-        error instanceof BackupError
-          ? error.message
-          : "Couldn't restore the backup. Nothing was changed. Please try again.",
-      )
-    }
-    setBusy(false)
+    await run(input, async () => {
+      try {
+        setStatus(describeRestored(await repo.restoreBackup(await readBackup(file))))
+      } catch (error) {
+        setError(
+          error instanceof BackupError
+            ? error.message
+            : "Couldn't restore the backup. Nothing was changed. Please try again.",
+        )
+      }
+      // So that the same file can be chosen again.
+      input.value = ''
+    })
   }
-
-  // Once done: lets the same file be chosen again, and gives back the focus that disabling
-  // the control took.
-  useEffect(() => {
-    if (busy || !pressed.current) return
-    restoreInput.current!.value = ''
-    if (isFocusLost()) pressed.current.focus({ preventScroll: true })
-    pressed.current = null
-  }, [busy])
 
   return (
     <div className="flex flex-col gap-4">
@@ -193,11 +189,10 @@ export function Settings() {
             <Upload aria-hidden />
             Restore a backup
             <input
-              ref={restoreInput}
               type="file"
               className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
               disabled={busy}
-              onChange={(event) => void restore(event.target.files?.[0])}
+              onChange={(event) => void restore(event.currentTarget)}
             />
           </label>
         </Button>

@@ -5,7 +5,8 @@ import { useConfirm } from './useConfirm.ts'
 /**
  * While there are unsaved changes, asks before going to another screen of the app, also with
  * the browser's or phone's back. Closing the page itself is asked about by the browser, where
- * it does that. Returns a function that lets the next navigation through without a question.
+ * it does that. Changing the address by hand is not covered: the router can't hold that up.
+ * Returns a function that lets the next navigation through without a question.
  */
 export function useLeaveQuestion(hasChanges: boolean, description: string) {
   const confirm = useConfirm()

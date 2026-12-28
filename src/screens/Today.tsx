@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
+import { useBusy } from '../components/useBusy.ts'
 import { useFinishWorkout } from '../components/useFinishWorkout.ts'
 import { useLocalDay } from '../components/useLocalDay.ts'
 import { WorkoutSummary } from '../components/WorkoutSummary.tsx'
@@ -36,25 +37,30 @@ export function Today() {
   const finishWorkout = useFinishWorkout()
   const today = useLocalDay()
   const [error, setError] = useState<string | null>(null)
+  /** Starting a workout, in either way. */
+  const starting = useBusy()
   // Set at once, unlike state, so a double tap can't finish, or ask, twice.
   const finishing = useRef(false)
 
-  async function start() {
-    try {
-      const id = await repo.startWorkout()
-      navigate(`/workout/${id}`)
-    } catch {
-      setError("Couldn't start a workout. Please try again.")
-    }
+  async function start(button: HTMLElement) {
+    setError(null)
+    await starting.run(button, async (isHere) => {
+      try {
+        const id = await repo.startWorkout()
+        if (isHere()) navigate(`/workout/${id}`)
+      } catch {
+        setError("Couldn't start a workout. Please try again.")
+      }
+    })
   }
 
-  async function finishAndStart(old: Workout) {
+  async function finishAndStart(old: Workout, button: HTMLElement) {
     if (finishing.current) return
     finishing.current = true
     setError(null)
     try {
       const name = `the workout from ${dayLabel(old.startedAt)}`
-      if (await finishWorkout(old.id, { name })) await start()
+      if (await finishWorkout(old.id, { name })) await start(button)
     } catch {
       setError("Couldn't finish that workout. Please try again.")
     }
@@ -89,14 +95,20 @@ export function Today() {
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => void finishAndStart(active)}
+                  disabled={starting.busy}
+                  onClick={(event) => void finishAndStart(active, event.currentTarget)}
                 >
                   Finish it and start a new one
                 </Button>
               )}
             </>
           ) : (
-            <Button type="button" size="lg" onClick={() => void start()}>
+            <Button
+              type="button"
+              size="lg"
+              disabled={starting.busy}
+              onClick={(event) => void start(event.currentTarget)}
+            >
               <Play aria-hidden fill="currentColor" />
               Start workout
             </Button>
@@ -107,7 +119,11 @@ export function Today() {
             </p>
           )}
 
-          <Routines routines={data.routines} isWorkoutActive={active !== undefined} />
+          <Routines
+            routines={data.routines}
+            isWorkoutActive={active !== undefined}
+            starting={starting}
+          />
 
           <section className="card flex flex-col gap-1 p-4" aria-labelledby="last-workout">
             <h2 id="last-workout" className="text-sm font-semibold text-muted-foreground">
@@ -132,37 +148,38 @@ interface RoutinesProps {
   /** With the names of their exercises. */
   routines: { id: number; name: string; exercises: string[] }[]
   isWorkoutActive: boolean
+  starting: ReturnType<typeof useBusy>
 }
 
-function Routines({ routines, isWorkoutActive }: RoutinesProps) {
+function Routines({ routines, isWorkoutActive, starting }: RoutinesProps) {
   const navigate = useNavigate()
-  /** What failed: starting the routine with this id, or adding the examples. */
-  const [failed, setFailed] = useState<number | 'examples' | null>(null)
-  // Set at once, unlike state, so a double tap can't open the workout twice.
-  const starting = useRef(false)
+  /** What went wrong with starting a routine, by its id, or with adding the examples. */
+  const [problem, setProblem] = useState<{ at: number | 'examples'; message: string } | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
 
-  async function start(routineId: number) {
-    if (starting.current) return
-    starting.current = true
-    setFailed(null)
-    try {
-      const id = await repo.startWorkout(routineId)
-      navigate(`/workout/${id}`)
-    } catch {
-      setFailed(routineId)
-    }
-    starting.current = false
+  async function start(routineId: number, name: string, button: HTMLElement) {
+    const report = (message: string) => setProblem({ at: routineId, message })
+    setProblem(null)
+    await starting.run(button, async (isHere) => {
+      try {
+        const id = await repo.startRoutine(routineId)
+        // Started in another tab, and not shown here yet.
+        if (id === null) report(`A workout was already in progress, so ${name} wasn't started.`)
+        else if (isHere()) navigate(`/workout/${id}`)
+      } catch {
+        report(`Couldn't start ${name}. Please try again.`)
+      }
+    })
   }
 
   async function addExamples() {
-    setFailed(null)
+    setProblem(null)
     try {
       await repo.addExampleRoutines()
       // The button that was pressed goes.
       title.current?.focus({ preventScroll: true })
     } catch {
-      setFailed('examples')
+      setProblem({ at: 'examples', message: "Couldn't add the examples. Please try again." })
     }
   }
 
@@ -199,8 +216,8 @@ function Routines({ routines, isWorkoutActive }: RoutinesProps) {
                   variant="secondary"
                   aria-label={`Start ${name}`}
                   aria-describedby={isWorkoutActive ? 'routines-reason' : undefined}
-                  disabled={isWorkoutActive}
-                  onClick={() => void start(id)}
+                  disabled={isWorkoutActive || starting.busy}
+                  onClick={(event) => void start(id, name, event.currentTarget)}
                 >
                   <Play aria-hidden fill="currentColor" />
                   Start
@@ -209,9 +226,9 @@ function Routines({ routines, isWorkoutActive }: RoutinesProps) {
               <p className="truncate text-sm text-muted-foreground">
                 {exercises.join(', ') || 'No exercises'}
               </p>
-              {failed === id && (
+              {problem?.at === id && (
                 <p role="alert" className="text-danger">
-                  Couldn't start {name}. Please try again.
+                  {problem.message}
                 </p>
               )}
             </li>
@@ -237,9 +254,9 @@ function Routines({ routines, isWorkoutActive }: RoutinesProps) {
           </Button>
         )}
       </div>
-      {failed === 'examples' && (
+      {problem?.at === 'examples' && (
         <p role="alert" className="text-danger">
-          Couldn't add the examples. Please try again.
+          {problem.message}
         </p>
       )}
     </section>

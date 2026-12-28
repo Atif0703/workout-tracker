@@ -1,6 +1,7 @@
 import type { Backup } from '../lib/backup.ts'
 import type { toCsv } from '../lib/csv.ts'
 import { normalizeName } from '../lib/names.ts'
+import { MAX_AMOUNT } from '../lib/validate.ts'
 import type { Exercise, Routine, Session, SetEntry, Unit, Workout } from '../types.ts'
 import { db } from './db.ts'
 import { EXAMPLE_ROUTINES } from './seed.ts'
@@ -64,6 +65,13 @@ export function startWorkout(routineId?: number): Promise<number> {
     }
     return id
   })
+}
+
+/** Starts a workout with the routine's exercises. Resolves to null if one is in progress. */
+export function startRoutine(routineId: number): Promise<number | null> {
+  return db.transaction('rw', db.workouts, db.sets, db.routines, db.exercises, async () =>
+    (await getActiveWorkout()) ? null : startWorkout(routineId),
+  )
 }
 
 /**
@@ -169,6 +177,26 @@ export async function updateSet(
   patch: Partial<Pick<SetEntry, 'weightKg' | 'reps' | 'done'>>,
 ): Promise<void> {
   await db.sets.update(id, patch)
+}
+
+/** Numbers of a set to go back to: `to`, from one of those written over it since. */
+export type SetUndo = Partial<Record<'weightKg' | 'reps', { from: number[]; to: number }>>
+
+/**
+ * Undoes writes of a set, unless one of the numbers is someone else's by now, or a set that
+ * was confirmed meanwhile would lose its reps.
+ */
+export async function putBackSet(id: number, undo: SetUndo): Promise<void> {
+  const { weightKg, reps } = undo
+  await db.sets
+    .where('id')
+    .equals(id)
+    .modify((set) => {
+      if (weightKg && !weightKg.from.includes(set.weightKg)) return
+      if (reps && (!reps.from.includes(set.reps) || (set.done && reps.to === 0))) return
+      if (weightKg) set.weightKg = weightKg.to
+      if (reps) set.reps = reps.to
+    })
 }
 
 /** A finished workout left without any set is deleted too. */
@@ -428,9 +456,12 @@ export function createBackup(): Promise<Backup> {
 /**
  * Adds what is in the backup and not here yet, all of it or nothing. What is here stays as
  * it is: a workout counts as here if one started at the same time, even one in progress.
- * Returns the number of workouts added and skipped.
+ * Weights and reps above the maximum, stored before there was one, are lowered to it. Returns
+ * the number of workouts added and skipped, and of sets lowered among those added.
  */
-export function restoreBackup(backup: Backup): Promise<{ added: number; skipped: number }> {
+export function restoreBackup(
+  backup: Backup,
+): Promise<{ added: number; skipped: number; lowered: number }> {
   return db.transaction('rw', db.tables, async () => {
     const exercises = await db.exercises.toArray()
     const exerciseIds = idsByName(exercises)
@@ -462,13 +493,19 @@ export function restoreBackup(backup: Backup): Promise<{ added: number; skipped:
         sets.map(({ exercise, weightKg, reps }, position) => ({
           workoutId: workoutIds[index],
           exerciseId: requireId(exerciseIds, exercise),
-          weightKg,
-          reps,
+          weightKg: Math.min(weightKg, MAX_AMOUNT),
+          reps: Math.min(reps, MAX_AMOUNT),
           order: position + 1,
           done: true,
         })),
       ),
     )
-    return { added: missing.length, skipped: backup.workouts.length - missing.length }
+    return {
+      added: missing.length,
+      skipped: backup.workouts.length - missing.length,
+      lowered: missing
+        .flatMap(({ sets }) => sets)
+        .filter(({ weightKg, reps }) => Math.max(weightKg, reps) > MAX_AMOUNT).length,
+    }
   })
 }

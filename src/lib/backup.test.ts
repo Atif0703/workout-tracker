@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BackupError, backupFile, parseBackup, readBackup, type Backup } from './backup.ts'
-import { MAX_AMOUNT } from './validate.ts'
 
 const BACKUP: Backup = {
   app: 'workout-tracker',
@@ -151,15 +150,11 @@ describe('limits', () => {
     expect(() => parseBackup(withValue('workouts', times(100_001, null)))).toThrow(TOO_BIG)
   })
 
-  // Stored before there was a limit to what can be typed.
-  it('lowers a weight or reps above what can be typed', () => {
+  // Stored before there was a limit to what can be typed. Restoring lowers and reports it.
+  it('accepts a weight or reps above what can be typed', () => {
     const set = { exercise: 'Squat', weightKg: 123_456.5, reps: 20_000 }
 
-    expect(parseBackup(withValue('workouts.0.sets.0', set)).workouts[0].sets[0]).toEqual({
-      exercise: 'Squat',
-      weightKg: MAX_AMOUNT,
-      reps: MAX_AMOUNT,
-    })
+    expect(parseBackup(withValue('workouts.0.sets.0', set)).workouts[0].sets[0]).toEqual(set)
   })
 })
 

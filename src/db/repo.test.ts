@@ -629,3 +629,43 @@ describe('listHistory', () => {
     expect(await repo.listHistory()).toEqual([])
   })
 })
+
+describe('putBackSet', () => {
+  async function set(values: { weightKg: number; reps: number; done: boolean }) {
+    const id = await repo.addSet(await repo.startWorkout(), await exerciseId('Squat'))
+    await repo.updateSet(id, values)
+    return id
+  }
+  const stored = (id: number) => db.sets.get(id)
+
+  it('restores what was there before the values written since', async () => {
+    const id = await set({ weightKg: 1234, reps: 5, done: true })
+
+    await repo.putBackSet(id, { weightKg: { from: [1, 12, 123, 1234], to: 100 } })
+
+    expect(await stored(id)).toMatchObject({ weightKg: 100, reps: 5, done: true })
+  })
+
+  it('changes nothing if any value is someone else\'s', async () => {
+    const id = await set({ weightKg: 1234, reps: 7, done: false })
+
+    await repo.putBackSet(id, {
+      weightKg: { from: [1234], to: 0 },
+      reps: { from: [1, 12], to: 0 },
+    })
+
+    expect(await stored(id)).toMatchObject({ weightKg: 1234, reps: 7 })
+  })
+
+  it('never empties a confirmed set', async () => {
+    const id = await set({ weightKg: 60, reps: 12, done: true })
+
+    await repo.putBackSet(id, { reps: { from: [12], to: 0 } })
+
+    expect(await stored(id)).toMatchObject({ reps: 12 })
+  })
+
+  it('does nothing for a set that is gone', async () => {
+    await expect(repo.putBackSet(9999, { reps: { from: [1], to: 5 } })).resolves.toBeUndefined()
+  })
+})

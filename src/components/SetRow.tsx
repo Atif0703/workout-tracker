@@ -1,6 +1,7 @@
 import { Check, X } from 'lucide-react'
 import * as m from 'motion/react-m'
 import { useId, useState } from 'react'
+import type { SetUndo } from '../db/repo.ts'
 import { createDoubleTapGuard } from '../lib/doubleTap.ts'
 import { toFieldText, toKg } from '../lib/units.ts'
 import { cn } from '../lib/utils.ts'
@@ -18,21 +19,59 @@ interface Props {
   unit: Unit
   /** Resolves to false if the write failed. */
   onSave: (patch: SetPatch) => Promise<boolean>
+  /** Undoes writes of `onSave`. Resolves to false if that failed. */
+  onPutBack: (undo: SetUndo) => Promise<boolean>
   onConfirm: () => void
   onDelete: () => void
 }
 
-export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props) {
+export function SetRow({ set, number, unit, onSave, onPutBack, onConfirm, onDelete }: Props) {
   const isBlank = !set.done && set.reps === 0
   const stored = {
     weight: isBlank ? '' : toFieldText(set.weightKg, unit),
     reps: isBlank ? '' : String(set.reps),
   }
-  const weight = useSetField(stored.weight)
-  const reps = useSetField(stored.reps)
+  const weight = useSetField(stored.weight, set.weightKg)
+  const reps = useSetField(stored.reps, set.reps)
   const [repeatsConfirm] = useState(createDoubleTapGuard)
 
   const isValid = parseSet(weight.text, reps.text, stored) !== null
+
+  /** Makes what is typed or stored so far the values that a refused text goes back to. */
+  function beginEdit() {
+    weight.beginEdit()
+    reps.beginEdit()
+  }
+
+  /**
+   * Undoes what was stored of a text that is refused now, such as the 1234 of 12345, so that
+   * no shortened number stays behind. The text itself stays, as unsaved.
+   */
+  async function putBack(name: 'weight' | 'reps') {
+    // What was blank goes back to that as a whole: one number alone is not a set.
+    const wasBlank = reps.getBefore() === 0
+    const undo: SetUndo = {}
+    const writes: ((worked: boolean) => void)[] = []
+
+    const weightUndo = name === 'weight' || wasBlank ? weight.getUndo() : null
+    if (weightUndo) {
+      undo.weightKg = weightUndo
+      const text = wasBlank ? '' : toFieldText(weightUndo.to, unit)
+      writes.push(weight.startWrite({ text: null, stored: text, value: weightUndo.to }))
+    }
+    const repsUndo = name === 'reps' || wasBlank ? reps.getUndo() : null
+    if (repsUndo) {
+      undo.reps = repsUndo
+      const text = wasBlank ? '' : String(repsUndo.to)
+      writes.push(reps.startWrite({ text: null, stored: text, value: repsUndo.to }))
+    }
+    if (name === 'weight' || (wasBlank && weight.text !== '')) weight.markUnstored()
+    if (name === 'reps' || (wasBlank && reps.text !== '')) reps.markUnstored()
+
+    if (writes.length === 0) return
+    const worked = await onPutBack(undo)
+    for (const settle of writes) settle(worked)
+  }
 
   /**
    * Writes whichever fields are not known to be stored, if valid, plus any extra patch.
@@ -40,17 +79,25 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
    * the rounding.
    */
   async function save(weightText: string, repsText: string, extra: SetPatch = {}) {
-    const parsed = parseSet(weightText, repsText, stored)
+    // A field is checked on its own by pairing it with a value that always passes.
+    const parsedWeight = parseSet(weightText, '1', stored)
+    const parsedReps = parseSet('0', repsText, stored)
+    // A blank set takes both or nothing. After that, one that is no good holds up no other.
+    const isStarted = reps.getHeld() !== 0
+    const canSave = isStarted || (parsedWeight !== null && parsedReps !== null)
+
     const patch = { ...extra }
     const writes: ((worked: boolean) => void)[] = []
-    if (parsed && weight.isUnsaved(weightText)) {
-      patch.weightKg = toKg(parsed.weight, unit)
-      const stored = toFieldText(patch.weightKg, unit)
-      writes.push(weight.startWrite({ text: weightText, stored }))
+    if (canSave && parsedWeight && weight.isUnsaved(weightText)) {
+      const value = toKg(parsedWeight.weight, unit)
+      patch.weightKg = value
+      const text = toFieldText(value, unit)
+      writes.push(weight.startWrite({ text: weightText, stored: text, value }))
     }
-    if (parsed && reps.isUnsaved(repsText)) {
-      patch.reps = parsed.reps
-      writes.push(reps.startWrite({ text: repsText, stored: String(parsed.reps) }))
+    if (canSave && parsedReps && reps.isUnsaved(repsText)) {
+      const value = parsedReps.reps
+      patch.reps = value
+      writes.push(reps.startWrite({ text: repsText, stored: String(value), value }))
     }
     if (Object.keys(patch).length === 0) return true
 
@@ -59,15 +106,22 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
     return saved
   }
 
-  async function toggleDone() {
-    if (set.done) {
-      await save(weight.text, reps.text, { done: false })
-    } else if (await save(weight.text, reps.text, { done: true })) {
-      onConfirm()
-    }
+  /** Saves a field that was typed in. An empty one is only on its way to something else. */
+  function type(name: 'weight' | 'reps', text: string) {
+    const isRefused =
+      text.trim() !== '' &&
+      (name === 'weight' ? parseSet(text, '1', stored) : parseSet('0', text, stored)) === null
+    if (isRefused) void putBack(name)
+    else void save(name === 'weight' ? text : weight.text, name === 'reps' ? text : reps.text)
   }
 
-  // A field is checked on its own by pairing it with a value that always passes.
+  async function toggleDone() {
+    const saving = save(weight.text, reps.text, { done: !set.done })
+    // The button may not take the focus, and typing go on in the same field.
+    beginEdit()
+    if ((await saving) && !set.done) onConfirm()
+  }
+
   const flag = (text: string, fieldIsValid: boolean) =>
     !fieldIsValid && (text !== '' || set.done)
 
@@ -102,9 +156,13 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         aria-invalid={flag(weight.text, parseSet(weight.text, '1', stored) !== null)}
         aria-describedby={weightIsTooMuch ? tooMuchId : undefined}
         {...weight.inputProps}
+        onFocus={() => {
+          beginEdit()
+          weight.inputProps.onFocus()
+        }}
         onChange={(event) => {
           weight.setText(event.target.value)
-          void save(event.target.value, reps.text)
+          type('weight', event.target.value)
         }}
       />
       <input
@@ -116,9 +174,13 @@ export function SetRow({ set, number, unit, onSave, onConfirm, onDelete }: Props
         aria-invalid={flag(reps.text, parseSet('0', reps.text, stored) !== null)}
         aria-describedby={repsAreTooMuch ? tooMuchId : undefined}
         {...reps.inputProps}
+        onFocus={() => {
+          beginEdit()
+          reps.inputProps.onFocus()
+        }}
         onChange={(event) => {
           reps.setText(event.target.value)
-          void save(weight.text, event.target.value)
+          type('reps', event.target.value)
         }}
       />
       <Button

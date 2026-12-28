@@ -303,7 +303,7 @@ describe('routines', () => {
 
   it('start once on a double tap, which presses nothing on the workout screen', async () => {
     await legs()
-    const start = vi.spyOn(repo, 'startWorkout')
+    const start = vi.spyOn(repo, 'startRoutine')
     renderToday()
     const control = await button('Start Legs')
 
@@ -316,7 +316,7 @@ describe('routines', () => {
 
   it('stay on this screen and say so when one cannot be started, then can be', async () => {
     await legs()
-    vi.spyOn(repo, 'startWorkout').mockRejectedValueOnce(new Error('full'))
+    vi.spyOn(repo, 'startRoutine').mockRejectedValueOnce(new Error('full'))
     const user = userEvent.setup()
     renderToday()
 
@@ -358,5 +358,62 @@ describe('routines', () => {
 
     expect(await screen.findByText('Dip')).toBeInTheDocument()
     expect(screen.getByText('No exercises')).toBeInTheDocument()
+  })
+
+  it('say so when a workout was started elsewhere just before, and stay', async () => {
+    await legs()
+    const user = userEvent.setup()
+    renderToday()
+    const control = await button('Start Legs')
+    // In progress by the time of the tap, though this screen doesn't show it yet.
+    const start = repo.startRoutine
+    vi.spyOn(repo, 'startRoutine').mockImplementationOnce(async (id) => {
+      await repo.startWorkout()
+      return start(id)
+    })
+
+    await user.click(control)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "A workout was already in progress, so Legs wasn't started.",
+    )
+    expect(await screen.findByRole('link', { name: 'Resume workout' })).toBeInTheDocument()
+    expect(screen.queryByText(/^Opened workout /)).not.toBeInTheDocument()
+  })
+})
+
+describe('a slow start', () => {
+  it.each(['Start workout', 'Start Legs'])('by "%s" can be left behind', async (name) => {
+    await repo.saveRoutine({ name: 'Legs', exerciseIds: [await exerciseId('Squat')] })
+    let finish!: (id: number) => void
+    const slow = new Promise<number>((resolve) => (finish = resolve))
+    vi.spyOn(repo, 'startWorkout').mockReturnValue(slow)
+    vi.spyOn(repo, 'startRoutine').mockReturnValue(slow)
+    const user = userEvent.setup()
+    renderToday()
+
+    await user.click(await screen.findByRole('button', { name }))
+    for (const start of ['Start workout', 'Start Legs']) {
+      expect(screen.getByRole('button', { name: start })).toBeDisabled()
+    }
+    await user.click(screen.getByRole('link', { name: 'New routine' }))
+    await act(async () => finish(7))
+
+    expect(screen.getByText('Editing routine new')).toBeInTheDocument()
+  })
+
+  it('that fails gives the button and the focus back', async () => {
+    let fail!: (error: Error) => void
+    vi.spyOn(repo, 'startWorkout').mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    const user = userEvent.setup()
+    renderToday()
+    const control = await screen.findByRole('button', { name: 'Start workout' })
+    await user.click(control)
+
+    await act(async () => fail(new Error('full')))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't start a workout.")
+    expect(control).toBeEnabled()
+    expect(control).toHaveFocus()
   })
 })

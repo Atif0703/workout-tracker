@@ -14,6 +14,7 @@ import { useFinishWorkout } from '../components/useFinishWorkout.ts'
 import { useGoBack } from '../components/useGoBack.ts'
 import { useLocalDay } from '../components/useLocalDay.ts'
 import * as repo from '../db/repo.ts'
+import type { SetUndo } from '../db/repo.ts'
 import { useRead } from '../db/useRead.ts'
 import { dateLabels, dayLabel, localDay } from '../lib/format.ts'
 import { normalizeName } from '../lib/names.ts'
@@ -100,6 +101,8 @@ function WorkoutScreen({ id }: { id: number }) {
   // How to repeat those writes that finishing must not lose.
   const failedWrites = useRef(new Map<string, () => Promise<unknown>>())
   const writesInFlight = useRef(new Set<Promise<unknown>>())
+  // The newest write of each thing that finishing must not lose.
+  const newestWrites = useRef(new Map<string, Promise<unknown>>())
   const [finishFailed, setFinishFailed] = useState(false)
   // Once all is saved or dismissed, a later error has nothing to do with finishing.
   if (finishFailed && unsaved.size === 0) setFinishFailed(false)
@@ -139,7 +142,8 @@ function WorkoutScreen({ id }: { id: number }) {
   /**
    * Runs a write of the things named by `keys`, reporting a failure on screen until
    * they are written. `retries` has a way to repeat it by key, for what finishing must
-   * not lose; then only those keys are reported. Resolves to whether it worked.
+   * not lose; then only those keys are reported, and only while no newer write has replaced
+   * this one. Resolves to whether it worked.
    */
   async function attempt(
     keys: string[],
@@ -148,14 +152,19 @@ function WorkoutScreen({ id }: { id: number }) {
   ) {
     const writing = (async () => write())()
     writesInFlight.current.add(writing)
+    for (const key of Object.keys(retries ?? {})) newestWrites.current.set(key, writing)
+    const isNewest = (key: string) =>
+      !retries || !(key in retries) || newestWrites.current.get(key) === writing
     try {
       await writing
-      for (const key of keys) failedWrites.current.delete(key)
-      setUnsaved((current) => new Set([...current].filter((key) => !keys.includes(key))))
+      const settled = keys.filter(isNewest)
+      for (const key of settled) failedWrites.current.delete(key)
+      setUnsaved((current) => new Set([...current].filter((key) => !settled.includes(key))))
       return true
     } catch {
-      for (const [key, retry] of Object.entries(retries ?? {})) failedWrites.current.set(key, retry)
-      markUnsaved(retries ? Object.keys(retries) : keys)
+      const failed = Object.entries(retries ?? {}).filter(([key]) => isNewest(key))
+      for (const [key, retry] of failed) failedWrites.current.set(key, retry)
+      markUnsaved(retries ? failed.map(([key]) => key) : keys)
       return false
     } finally {
       writesInFlight.current.delete(writing)
@@ -164,12 +173,22 @@ function WorkoutScreen({ id }: { id: number }) {
 
   const setKeys = (setId: number, fields: string[]) => fields.map((field) => `${setId}:${field}`)
 
-  function saveSet(setId: number, patch: SetPatch) {
-    // Whoever changes a set after failing to delete it wants to keep it.
+  /** Whoever changes a set after failing to delete it wants to keep it. */
+  function forgetDeletion(setId: number) {
     const [deletion] = setKeys(setId, ['delete'])
     failedWrites.current.delete(deletion)
     setUnsaved((current) => new Set([...current].filter((key) => key !== deletion)))
+  }
 
+  function putBackSet(setId: number, undo: SetUndo) {
+    forgetDeletion(setId)
+    const keys = setKeys(setId, Object.keys(undo))
+    const write = () => repo.putBackSet(setId, undo)
+    return attempt(keys, write, Object.fromEntries(keys.map((key) => [key, write])))
+  }
+
+  function saveSet(setId: number, patch: SetPatch) {
+    forgetDeletion(setId)
     return attempt(
       setKeys(setId, Object.keys(patch)),
       () => repo.updateSet(setId, patch),
@@ -358,6 +377,7 @@ function WorkoutScreen({ id }: { id: number }) {
                     number={index + 1}
                     unit={unit}
                     onSave={(patch) => saveSet(set.id, patch)}
+                    onPutBack={(undo) => putBackSet(set.id, undo)}
                     onConfirm={() => {
                       if (!isFinished) beginRest()
                     }}

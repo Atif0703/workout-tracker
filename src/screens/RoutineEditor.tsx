@@ -5,6 +5,7 @@ import { BackButton } from '../components/BackButton.tsx'
 import { ExercisePicker } from '../components/ExercisePicker.tsx'
 import { ScreenTitle } from '../components/ScreenTitle.tsx'
 import { Button } from '../components/ui/button.tsx'
+import { useBusy } from '../components/useBusy.ts'
 import { useConfirm } from '../components/useConfirm.ts'
 import { useGoBack } from '../components/useGoBack.ts'
 import { useLeaveQuestion } from '../components/useLeaveQuestion.ts'
@@ -96,11 +97,13 @@ function RoutineForm({ id, opened, stored, exercises }: FormProps) {
   const [needsExercise, setNeedsExercise] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  // Set while this screen writes the routine itself, which is no news to it.
-  const [writing, setWriting] = useState(false)
-  // Set at once, unlike state, so a double tap can't save, or ask, twice.
-  const acting = useRef(false)
+  const [isTypingExercise, setIsTypingExercise] = useState(false)
+  // While this screen writes the routine itself, that is no news to it.
+  const { busy: writing, run } = useBusy()
+  // Set at once, unlike state, so a double tap can't ask twice.
+  const asking = useRef(false)
   const nameInput = useRef<HTMLInputElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
   const confirm = useConfirm()
   const goBack = useGoBack('/')
   const formId = useId()
@@ -108,11 +111,14 @@ function RoutineForm({ id, opened, stored, exercises }: FormProps) {
   const { name, exerciseIds } = draft
   // What was deleted isn't stored, even if it is as it was.
   const hasChanges = conflict === 'deleted' || !isSame(draft, base)
-  const allowLeaving = useLeaveQuestion(hasChanges, 'Your changes to this routine will be lost.')
+  const allowLeaving = useLeaveQuestion(
+    hasChanges || isTypingExercise,
+    'Your changes to this routine will be lost.',
+  )
 
   if (!writing) {
     if (!stored) {
-      if (hasChanges && conflict !== 'deleted') setConflict('deleted')
+      if ((hasChanges || isTypingExercise) && conflict !== 'deleted') setConflict('deleted')
     } else if (!isSame(stored, base)) {
       setBase(stored)
       if (hasChanges) setConflict('changed')
@@ -132,7 +138,7 @@ function RoutineForm({ id, opened, stored, exercises }: FormProps) {
     focusNext.current = []
   })
 
-  if (!stored && !hasChanges && !writing) return <NotFound />
+  if (!stored && !hasChanges && !isTypingExercise && !writing) return <NotFound />
 
   const names = new Map(exercises.map((exercise) => [exercise.id, exercise.name]))
   const chosen = new Set(exerciseIds)
@@ -188,7 +194,7 @@ function RoutineForm({ id, opened, stored, exercises }: FormProps) {
 
   async function save(event: FormEvent) {
     event.preventDefault()
-    if (acting.current) return
+    if (writing) return
     setError(null)
     if (exerciseIds.length === 0) {
       setNeedsExercise(true)
@@ -201,26 +207,24 @@ function RoutineForm({ id, opened, stored, exercises }: FormProps) {
       return
     }
 
-    acting.current = true
-    setWriting(true)
-    try {
-      await repo.saveRoutine({ id: id ?? undefined, name, exerciseIds })
-      leave()
-    } catch (failure) {
-      if (failure instanceof repo.RoutineNameError) {
-        setNameError(failure.message)
-        nameInput.current?.focus()
-      } else {
-        setError("Couldn't save the routine. Please try again.")
+    await run(saveButton.current, async (isHere) => {
+      try {
+        await repo.saveRoutine({ id: id ?? undefined, name, exerciseIds })
+        if (isHere()) leave()
+      } catch (failure) {
+        if (failure instanceof repo.RoutineNameError) {
+          setNameError(failure.message)
+          nameInput.current?.focus()
+        } else {
+          setError("Couldn't save the routine. Please try again.")
+        }
       }
-      acting.current = false
-      setWriting(false)
-    }
+    })
   }
 
-  async function deleteRoutine() {
-    if (acting.current) return
-    acting.current = true
+  async function deleteRoutine(button: HTMLElement) {
+    if (asking.current) return
+    asking.current = true
     setError(null)
     const confirmed = await confirm({
       title: `Delete "${base.name}"?`,
@@ -228,18 +232,17 @@ function RoutineForm({ id, opened, stored, exercises }: FormProps) {
       confirmLabel: 'Delete routine',
       destructive: true,
     })
-    if (confirmed) {
-      setWriting(true)
+    asking.current = false
+    if (!confirmed) return
+
+    await run(button, async (isHere) => {
       try {
         await repo.deleteRoutine(id!)
-        leave()
-        return
+        if (isHere()) leave()
       } catch {
         setError("Couldn't delete the routine. Please try again.")
-        setWriting(false)
       }
-    }
-    acting.current = false
+    })
   }
 
   return (
@@ -346,6 +349,7 @@ function RoutineForm({ id, opened, stored, exercises }: FormProps) {
             onPick={(exerciseId) => add(exerciseId, names.get(exerciseId)!)}
             onCreate={async (name) => add(await repo.addExercise(name), name.trim())}
             onCancel={closePicker}
+            onHasName={setIsTypingExercise}
           />
         ) : (
           <>
@@ -382,14 +386,21 @@ function RoutineForm({ id, opened, stored, exercises }: FormProps) {
               {error}
             </p>
           )}
-          <Button type="submit" form={formId} className="min-h-14 text-lg">
+          <Button
+            ref={saveButton}
+            type="submit"
+            form={formId}
+            className="min-h-14 text-lg"
+            disabled={writing}
+          >
             Save routine
           </Button>
           {id !== null && conflict !== 'deleted' && (
             <Button
               type="button"
               variant="ghost-destructive"
-              onClick={() => void deleteRoutine()}
+              disabled={writing}
+              onClick={(event) => void deleteRoutine(event.currentTarget)}
             >
               Delete routine
             </Button>

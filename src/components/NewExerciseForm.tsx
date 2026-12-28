@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ExerciseNameError } from '../db/repo.ts'
 import { Button } from './ui/button.tsx'
 
@@ -7,9 +7,11 @@ interface Props {
   /** Rejects if the exercise could not be saved. The parent closes the form on success. */
   onSave: (name: string) => Promise<void>
   onCancel: () => void
+  /** Told whether there is a name that would be lost with the form. Has to stay the same. */
+  onHasName?: (hasName: boolean) => void
 }
 
-export function NewExerciseForm({ initialName, onSave, onCancel }: Props) {
+export function NewExerciseForm({ initialName, onSave, onCancel, onHasName }: Props) {
   const [name, setName] = useState(initialName)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -17,6 +19,12 @@ export function NewExerciseForm({ initialName, onSave, onCancel }: Props) {
   const submitted = useRef(false)
   const fieldId = useId()
   const errorId = useId()
+
+  const hasName = name.trim() !== ''
+  useEffect(() => {
+    onHasName?.(hasName)
+    return () => onHasName?.(false)
+  }, [hasName, onHasName])
 
   async function submit(event: FormEvent) {
     event.preventDefault()

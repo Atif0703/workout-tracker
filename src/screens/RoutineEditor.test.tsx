@@ -454,4 +454,56 @@ describe('leaving', () => {
     await user.clear(field)
     expect(close()).toBe(true)
   })
+
+  it('asks when a new exercise is half typed', async () => {
+    const { user } = await openSaved('Squat')
+    await user.click(button('Add exercise'))
+    await user.type(screen.getByRole('searchbox'), 'Sled')
+    await user.click(button('Add "Sled"'))
+
+    await user.click(button('Back'))
+    expect(await readDialog()).toHaveAccessibleName('Leave without saving?')
+    await user.click(button('Cancel'))
+    expect(screen.getByRole('textbox', { name: 'Exercise name' })).toHaveValue('Sled')
+
+    // Given up, there is nothing to lose.
+    await user.click(button('Cancel'))
+    await user.click(button('Back'))
+    await today()
+  })
+
+  it.each([
+    ['Save routine', 'saveRoutine'],
+    ['Delete routine', 'deleteRoutine'],
+  ] as const)('while a slow "%s" works stays left', async (name, write) => {
+    const { user } = await openSaved('Squat')
+    let finish!: () => void
+    vi.spyOn(repo, write).mockReturnValue(
+      new Promise<never>((resolve) => (finish = resolve as () => void)),
+    )
+    await user.click(button(name))
+    if (name === 'Delete routine') {
+      await readDialog()
+      await user.click(within(dialog()!).getByRole('button', { name }))
+    }
+    await waitFor(() => expect(button('Save routine')).toBeDisabled())
+    expect(button('Delete routine')).toBeDisabled()
+
+    await user.click(screen.getByRole('link', { name: 'History' }))
+    await screen.findByText('History screen')
+    await act(async () => finish())
+
+    expect(screen.getByText('History screen')).toBeInTheDocument()
+  })
+
+  it('gives the button and the focus back when saving fails', async () => {
+    const { user } = await openSaved('Squat')
+    vi.spyOn(repo, 'saveRoutine').mockRejectedValue(new Error('full'))
+
+    await user.click(button('Save routine'))
+
+    await screen.findByRole('alert')
+    expect(button('Save routine')).toBeEnabled()
+    expect(button('Save routine')).toHaveFocus()
+  })
 })

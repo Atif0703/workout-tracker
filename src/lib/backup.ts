@@ -1,7 +1,6 @@
 import type { Unit } from '../types.ts'
 import { localDay } from './format.ts'
 import { normalizeName } from './names.ts'
-import { MAX_AMOUNT } from './validate.ts'
 
 /** What a backup file holds. Exercises go by name, as their ids differ between devices. */
 export interface Backup {
@@ -75,20 +74,13 @@ function toExercise(value: unknown): Backup['exercises'][number] {
   return note.trim() ? { ...exercise, note: note.trim() } : exercise
 }
 
-/**
- * The same limits as parseSet has for what is typed. A number above the maximum is lowered to
- * it, not refused: it may have been stored before there was one, and the app must be able to
- * restore its own backups.
- */
+// The same limits as parseSet has for what is typed, but for the maximum: a number above that
+// may have been stored before there was one. Restoring lowers it.
 function toSet(value: unknown, toListed: (name: unknown) => string) {
   const { exercise, weightKg, reps } = toObject(value)
   check(typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg >= 0)
   check(typeof reps === 'number' && Number.isSafeInteger(reps) && reps >= 1)
-  return {
-    exercise: toListed(exercise),
-    weightKg: Math.min(weightKg, MAX_AMOUNT),
-    reps: Math.min(reps, MAX_AMOUNT),
-  }
+  return { exercise: toListed(exercise), weightKg, reps }
 }
 
 function parseJson(text: string): unknown {

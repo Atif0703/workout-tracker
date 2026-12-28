@@ -1,23 +1,29 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-/** A write of a field: the text it was typed as, and the text that storing it gives. */
+/** A write of a field. */
 interface Write {
-  text: string
+  /** The text it was typed as. Null if the text shown is not what this stores. */
+  text: string | null
+  /** The text that storing it gives. */
   stored: string
+  value: number
 }
 
 /**
- * The text of one of a set's inputs. The input owns it: what is stored, given as `stored`,
- * only replaces it when that was changed elsewhere, as in another tab, and then never while
- * the input has the focus or holds something that is still to be saved.
+ * The text of one of a set's inputs. The input owns it: what is stored, given as `stored`, and
+ * as the number `value`, only replaces it when that was changed elsewhere, as in another tab,
+ * and then never while the input has the focus or holds something that is still to be saved.
  */
-export function useSetField(stored: string) {
+export function useSetField(stored: string, value: number) {
   const [text, setText] = useState(stored)
   const input = useRef<HTMLInputElement>(null)
   /** Whether the tap in progress is what gives the input the focus. */
   const isFocusingTap = useRef(false)
   const state = useRef({
-    /** The text known to match what is stored; null while a write is unsettled or has failed. */
+    /**
+     * The text known to match what is stored; null while a write is unsettled or has failed,
+     * or when the text can't be stored.
+     */
     saved: stored as string | null,
     /** The newest write, while unsettled. */
     pending: null as Write | null,
@@ -27,14 +33,24 @@ export function useSetField(stored: string) {
     echoes: [] as string[],
     /** The latest that was stored. */
     seen: stored,
+    seenValue: value,
     /** Whether that came from elsewhere and is not shown yet. */
     isNews: false,
+    /** Whether the text shown came from elsewhere, and nothing was typed since. */
+    showsNews: false,
+    /** The number to be stored: the last written, or what came from elsewhere since. */
+    held: value,
+    /** The same when the edit in progress began: what a refused text goes back to. */
+    before: value,
+    /** The numbers written that may still be, or be seen, in the database. */
+    written: [] as number[],
   })
 
   function showNews() {
     const field = state.current
     if (!field.isNews || field.saved === null || document.activeElement === input.current) return
     field.isNews = false
+    field.showsNews = true
     field.saved = field.seen
     setText(field.seen)
   }
@@ -45,9 +61,20 @@ export function useSetField(stored: string) {
     const echo = field.echoes.indexOf(stored)
     if (stored !== field.seen) {
       field.seen = stored
-      field.isNews = echo === -1
+      // An own write that comes back late still replaces an older one shown as news.
+      field.isNews = echo === -1 || field.showsNews
+      field.echoes.splice(0, echo + 1)
+    } else if (!field.pending) {
+      field.echoes.splice(0, echo + 1)
     }
-    field.echoes.splice(0, echo + 1)
+    if (value !== field.seenValue) {
+      field.seenValue = value
+      if (!field.written.includes(value)) {
+        field.before = value
+        const isToBeSaved = (field.pending ?? field.failed)?.text != null
+        if (!isToBeSaved) field.held = value
+      }
+    }
     // A failed write was repeated by someone else, and worked.
     if (field.failed?.stored === stored) {
       field.saved = field.failed.text
@@ -68,7 +95,10 @@ export function useSetField(stored: string) {
     field.failed = null
     // What is written last stays.
     field.isNews = false
+    field.showsNews = false
     field.echoes.push(write.stored)
+    field.held = write.value
+    field.written.push(write.value)
 
     return (worked: boolean) => {
       if (!worked) field.echoes = field.echoes.filter((echo) => echo !== write.stored)
@@ -81,11 +111,42 @@ export function useSetField(stored: string) {
     }
   }
 
+  /** From here on, a refused text goes back to what is held now. */
+  function beginEdit() {
+    const field = state.current
+    field.before = field.held
+    // Once the last write has been seen, none before it can be any more.
+    const isSettled = !field.pending && !field.failed && field.seenValue === field.held
+    if (isSettled) field.written = []
+  }
+
+  /** Call when the text shown can't be stored now, so that it counts as unsaved. */
+  function markUnstored() {
+    const field = state.current
+    field.saved = null
+    field.showsNews = false
+    // One that stores other text says nothing about this one.
+    if (field.pending?.text != null) field.pending = null
+  }
+
+  /** What to store to undo the edit in progress, or null if nothing of it was stored. */
+  function getUndo(): { from: number[]; to: number } | null {
+    const { held, before, failed, written, seenValue } = state.current
+    if (held === before && !failed) return null
+    // Any other number was stored elsewhere, and is left alone.
+    return { from: [...written, seenValue], to: before }
+  }
+
   return {
     text,
     setText,
     isUnsaved,
     startWrite,
+    beginEdit,
+    markUnstored,
+    getUndo,
+    getHeld: () => state.current.held,
+    getBefore: () => state.current.before,
     /** For the input. Focusing it selects its contents, so that typing replaces them. */
     inputProps: {
       ref: input,

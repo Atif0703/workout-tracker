@@ -245,8 +245,8 @@ describe('typing', () => {
     expect(weight()).toHaveValue('1,000')
     expect(weight()).toHaveAttribute('aria-invalid', 'true')
     expect(button('Confirm set 1')).toBeDisabled()
-    // The last valid text on the way there was "1,00".
-    await expectStored(id, { weightKg: 1, reps: 8 })
+    // Not the 1 of "1,00", the last valid text on the way there.
+    await expectStored(id, { weightKg: 0, reps: 0 })
   })
 
   it.each([
@@ -266,8 +266,7 @@ describe('typing', () => {
     expect(field()).toHaveAccessibleDescription('The most you can enter is 9999.')
     expect(field()).toHaveValue('12345')
     expect(button('Confirm set 1')).toBeDisabled()
-    const [set] = await storedSets(id)
-    expect(Math.max(set.weightKg, set.reps)).toBe(1234)
+    await expectStored(id, { weightKg: 100, reps: 5 })
 
     await user.type(field(), '{Backspace}')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -319,6 +318,236 @@ describe('typing', () => {
     await user.type(await findReps(), '50')
 
     await expectStored(id, { weightKg: 100, reps: 50, done: true })
+  })
+})
+
+describe('a number that turns out to be no good', () => {
+  /** A set of 100 kg × 5, confirmed unless told otherwise. */
+  async function squat(done = true) {
+    await finishedWorkout([['Squat', 100, 5]])
+    const id = await workoutWith('Squat')
+    const [set] = await storedSets(id)
+    await repo.updateSet(set.id, { done })
+    const user = userEvent.setup()
+    const view = renderWorkout(id)
+    await findReps()
+    return { id, setId: set.id, user, view }
+  }
+
+  const field = (name: string) => (name === 'weight' ? weight() : reps())
+  const over = '12345'
+
+  it.each([
+    ['weight', over],
+    ['weight', '100.555'],
+    ['weight', '1,000'],
+    ['reps', over],
+    ['reps', '8.5'],
+  ])('leaves a confirmed set as it was, with %s %j still shown', async (name, text) => {
+    const { id, user, view } = await squat()
+
+    await user.type(field(name), text)
+
+    await expectStored(id, { weightKg: 100, reps: 5, done: true })
+    act(() => field(name).blur())
+    expect(field(name)).toHaveValue(text)
+    expect(field(name)).toHaveAttribute('aria-invalid', 'true')
+
+    view.unmount()
+    renderWorkout(id)
+    expect(await findReps()).toHaveValue('5')
+    expect(weight()).toHaveValue('100')
+  })
+
+  it.each(['weight', 'reps'])('in %s is not in the finished workout', async (name) => {
+    const { id, user } = await squat()
+    await user.type(field(name), over)
+
+    await user.click(button('Finish workout'))
+
+    await screen.findByText('Today screen')
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5, done: true }])
+  })
+
+  it('is not in the workout when it is finished before anything was written', async () => {
+    const { id } = await squat()
+    const { updateSet, putBackSet } = repo
+    const slow = () => new Promise((resolve) => setTimeout(resolve, 50))
+    vi.spyOn(repo, 'updateSet').mockImplementation(async (...change) => {
+      await slow()
+      await updateSet(...change)
+    })
+    vi.spyOn(repo, 'putBackSet').mockImplementation(async (...change) => {
+      await slow()
+      await putBackSet(...change)
+    })
+    for (const text of ['1', '12', '123', '1234', over]) {
+      fireEvent.change(weight(), { target: { value: text } })
+    }
+
+    fireEvent.click(button('Finish workout'))
+
+    await screen.findByText('Today screen')
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5, done: true }])
+  })
+
+  it('is saved once corrected', async () => {
+    const { id, user } = await squat()
+    await user.type(weight(), over)
+    await expectStored(id, { weightKg: 100 })
+
+    await user.type(weight(), '{Backspace}{Backspace}')
+
+    await expectStored(id, { weightKg: 123, reps: 5, done: true })
+    act(() => weight().blur())
+    expect(weight()).toHaveValue('123')
+  })
+
+  it.each([
+    ['weight', 'reps', '8'],
+    ['reps', 'weight', '60'],
+    // As for a bodyweight exercise, and no other number than a blank set has.
+    ['reps', 'weight', '0'],
+  ])('in %s leaves a blank set blank, and the other field as typed', async (name, other, text) => {
+    const id = await workoutWith('Squat')
+    const user = userEvent.setup()
+    const view = renderWorkout(id)
+    await findReps()
+    await user.type(field(other), text)
+
+    await user.type(field(name), over)
+
+    await expectStored(id, { weightKg: 0, reps: 0, done: false })
+    expect(field(name)).toHaveValue(over)
+    expect(field(other)).toHaveValue(text)
+
+    await user.type(field(name), '{Backspace}{Backspace}', { skipClick: true })
+    const corrected =
+      name === 'weight' ? { weightKg: 123, reps: 8 } : { weightKg: Number(text), reps: 123 }
+    await expectStored(id, corrected)
+
+    view.unmount()
+    renderWorkout(id)
+    expect(await findReps()).toHaveValue(String(corrected.reps))
+    expect(weight()).toHaveValue(String(corrected.weightKg))
+  })
+
+  it('goes back to what was confirmed, though the field was never left', async () => {
+    const { id, user } = await squat(false)
+    await user.type(weight(), '110')
+    // On iPhones a button does not take the focus.
+    fireEvent.click(button('Confirm set 1'))
+    await findButton('Undo set 1')
+    expect(weight()).toHaveFocus()
+
+    await user.type(weight(), '555', { skipClick: true })
+
+    expect(weight()).toHaveValue('110555')
+    await expectStored(id, { weightKg: 110, reps: 5, done: true })
+  })
+
+  it('does not hold up a change to the other field', async () => {
+    const { id, user } = await squat()
+    await user.type(weight(), over)
+
+    await user.type(reps(), '8')
+
+    await expectStored(id, { weightKg: 100, reps: 8, done: true })
+    expect(weight()).toHaveValue(over)
+  })
+
+  it('puts back a weight that is only shown rounded exactly', async () => {
+    await repo.setUnit('lb')
+    const id = await workoutWith('Squat')
+    const [set] = await storedSets(id)
+    await repo.updateSet(set.id, { weightKg: 60, reps: 5, done: true })
+    const user = userEvent.setup()
+    renderWorkout(id)
+    await findReps()
+
+    await user.type(weight(1, 'lb'), over)
+
+    await expectStored(id, { weightKg: 60 })
+  })
+
+  it('stays when a blank set is left with it, until the screen is opened again', async () => {
+    const id = await workoutWith('Squat')
+    const user = userEvent.setup()
+    const view = renderWorkout(id)
+    await user.type(await findReps(), '8')
+    await user.type(weight(), over)
+    await expectStored(id, { weightKg: 0, reps: 0 })
+
+    act(() => weight().blur())
+    expect(weight()).toHaveValue(over)
+    expect(reps()).toHaveValue('8')
+    view.unmount()
+    renderWorkout(id)
+    expect(await findReps()).toHaveValue('')
+    expect(weight()).toHaveValue('')
+  })
+
+  it('is no trouble for retyping an emptied field', async () => {
+    const { id, user } = await squat()
+
+    await user.clear(weight())
+    await expectStored(id, { weightKg: 100, reps: 5, done: true })
+    await user.type(weight(), '105', { skipClick: true })
+
+    await expectStored(id, { weightKg: 105, reps: 5, done: true })
+  })
+
+  it('says so when it cannot be put back, and finishing does it', async () => {
+    const { id, user } = await squat()
+    vi.spyOn(repo, 'putBackSet').mockRejectedValueOnce(new Error('disk full'))
+
+    await user.type(weight(), over)
+
+    expect(await screen.findByText(/^Couldn't save your last change/)).toBeInTheDocument()
+    await user.click(button('Finish workout'))
+    await screen.findByText('Today screen')
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5 }])
+  })
+
+  it('is not brought back by a write on the way that fails late', async () => {
+    const { id } = await squat()
+    let fail!: (error: Error) => void
+    vi.spyOn(repo, 'updateSet').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+    fireEvent.change(weight(), { target: { value: '1234' } })
+    fireEvent.change(weight(), { target: { value: over } })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+
+    await act(async () => fail(new Error('disk full')))
+    fireEvent.click(button('Finish workout'))
+
+    await screen.findByText('Today screen')
+    expect(await storedSets(id)).toMatchObject([{ weightKg: 100, reps: 5 }])
+  })
+
+  describe('while another tab changes the set', () => {
+    it('leaves what that stored, even before it is seen here', async () => {
+      const { id, setId, user } = await squat()
+      await user.type(weight(), '1234')
+      await expectStored(id, { weightKg: 1234 })
+
+      const elsewhere = repo.updateSet(setId, { weightKg: 80 })
+      fireEvent.change(weight(), { target: { value: over } })
+      await elsewhere
+
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+      expect(await storedSets(id)).toMatchObject([{ weightKg: 80, reps: 5 }])
+    })
+
+    it('goes back to what that stored during the edit', async () => {
+      const { id, setId, user } = await squat()
+      await user.click(weight())
+      await act(() => repo.updateSet(setId, { weightKg: 80 }))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+
+      await user.type(weight(), over)
+
+      await expectStored(id, { weightKg: 80, reps: 5 })
+    })
   })
 })
 

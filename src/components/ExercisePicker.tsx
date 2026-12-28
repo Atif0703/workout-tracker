@@ -18,6 +18,8 @@ interface Props {
   /** Rejects if the exercise could not be created. */
   onCreate: (name: string) => Promise<void>
   onCancel: () => void
+  /** Told whether the name of a new exercise is being typed. Has to stay the same. */
+  onHasName?: (hasName: boolean) => void
 }
 
 export function ExercisePicker({
@@ -27,6 +29,7 @@ export function ExercisePicker({
   onPick,
   onCreate,
   onCancel,
+  onHasName,
 }: Props) {
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState(false)
@@ -39,7 +42,12 @@ export function ExercisePicker({
 
   if (creating) {
     return (
-      <NewExerciseForm initialName={search} onSave={onCreate} onCancel={() => setCreating(false)} />
+      <NewExerciseForm
+        initialName={search}
+        onSave={onCreate}
+        onCancel={() => setCreating(false)}
+        onHasName={onHasName}
+      />
     )
   }
 

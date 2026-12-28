@@ -123,4 +123,14 @@ describe('starting from a routine', () => {
     expect(await repo.startWorkout(routine)).toBe(active)
     expect(await values(active)).toEqual([])
   })
+
+  it('says when a workout is already in progress, and otherwise starts one', async () => {
+    const routine = await repo.saveRoutine({ name: 'A', exerciseIds: await ids('Squat') })
+
+    const started = await repo.startRoutine(routine)
+
+    expect(await repo.getActiveWorkout()).toMatchObject({ id: started })
+    expect(await values(started!)).toHaveLength(1)
+    expect(await repo.startRoutine(routine)).toBeNull()
+  })
 })
