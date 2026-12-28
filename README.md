@@ -2,6 +2,8 @@
 
 A small app for logging sets and reps at the gym, one-handed on a phone.
 
+**Open the app: https://atif0703.github.io/workout-tracker/**
+
 - Start a workout, add exercises and tick off each set. Weight and reps are filled in from last time.
 - A rest timer starts after each set.
 - Each exercise shows your recent sessions and a chart of your progress.
@@ -33,11 +35,7 @@ The app cannot read it back in.
 
 ## Put it on your phone
 
-Upload the contents of `dist/` to any static web host that uses **HTTPS**. Phones only
-install the app, and keep it working offline, over HTTPS. A folder of a site works too; open
-it with the `/` at the end of its address.
-
-Open that address on your phone once while online, then:
+Open https://atif0703.github.io/workout-tracker/ on your phone once while online, then:
 
 - **iPhone:** in Safari, tap **Share**, then **Add to Home Screen**.
 - **Android:** in Chrome, open the **⋮** menu, then tap **Install app** or **Add to Home screen**.
@@ -45,8 +43,15 @@ Open that address on your phone once while online, then:
 On an iPhone the home screen app may keep its data apart from Safari, so log your workouts
 in the one you installed.
 
+## Publishing
+
+Every change to `main` is checked and, if the tests pass, published with GitHub Pages
+(`.github/workflows/deploy.yml`). To host your own copy elsewhere, upload the contents of
+`dist/` to any static web host that uses **HTTPS**. A folder of a site works too; open it
+with the `/` at the end of its address.
+
 ## Updates
 
-After you upload a new build, the app downloads it in the background the next time you open
-it online. It is used once the app has been fully closed and opened again, so a workout is
+When a new version is published, the app downloads it in the background the next time you
+open it online. It is used once the app has been fully closed and opened again, so a workout is
 never interrupted. Your data stays.
